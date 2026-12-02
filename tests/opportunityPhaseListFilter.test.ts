@@ -79,6 +79,19 @@ describe('Filtro de fases del listado (reemplaza el de estado)', () => {
         expect(filters).toContain('data-testid="opportunities-filter-phase-all"');
         expect(filters).not.toContain('opportunities-filter-status-');
     });
+
+    it('el popover de columna permite seleccionar varias fases a la vez', () => {
+        const popover = readFileSync(path.join(root, 'components', 'oportunidades', 'FloatingColumnFilterPopover.tsx'), 'utf8');
+        const page = readFileSync(path.join(root, 'app', 'oportunidades', 'page.tsx'), 'utf8');
+        expect(popover).toContain('tempPhaseIds');
+        expect(popover).toContain('toggleTempPhase');
+        expect(popover).toContain('onSelectPhases');
+        expect(popover).toContain('Aplicar ({tempPhaseIds.length})');
+        expect(popover).not.toMatch(/onSelectPhase\s*[:(]/);
+        expect(page).toContain('onSelectPhases=');
+        expect(page).toContain('(${selectedPhaseIds.length})');
+        expect(page).not.toMatch(/const next = ph == null \? \[\] : \[ph\]/);
+    });
 });
 
 describe('Fecha estimada en el informe de oportunidades', () => {

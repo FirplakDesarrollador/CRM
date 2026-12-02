@@ -262,7 +262,12 @@ describe('Filtros internos de tabla de oportunidades', () => {
 
         // Prospecto (-1) debe considerarse filtro activo
         expect(isColumnFilterActive('fase', { ...stateEmpty, phase: -1 })).toBe(true);
+
+        // Varias fases seleccionadas también activan el filtro de columna
+        expect(isColumnFilterActive('fase', { ...stateEmpty, phase: [64, 65] })).toBe(true);
+        expect(isColumnFilterActive('fase', { ...stateEmpty, phase: [] })).toBe(false);
     });
+
 
     it('getAvailablePhasesForChannel debe filtrar por canal, incluir fases cerradas (ganada y perdida) y deduplicar por nombre', async () => {
         const { getAvailablePhasesForChannel, getEquivalentPhaseIds, PROSPECTO_PHASE_ID } = await import('@/lib/opportunityColumnFilterHelpers');

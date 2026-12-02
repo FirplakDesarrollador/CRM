@@ -1761,14 +1761,18 @@ function OpportunitiesContent() {
                                                 endClose: endClosingDate
                                             });
 
+                                            const headerTitle = colDef.data === 'fase' && selectedPhaseIds.length > 0
+                                                ? `${colDef.title} (${selectedPhaseIds.length})`
+                                                : colDef.title;
+
                                             const header = TH.querySelector('.colHeader');
                                             if (sortKey) {
                                                 TH.style.cursor = 'pointer';
                                                 TH.title = 'Clic para ordenar ascendente o descendente';
                                                 const sortIndicator = sortField === sortKey ? (sortAsc ? '↑' : '↓') : '↕';
-                                                if (header) header.textContent = formatColumnHeaderTitle(colDef.title, sortIndicator, isFiltered);
+                                                if (header) header.textContent = formatColumnHeaderTitle(headerTitle, sortIndicator, isFiltered);
                                             } else {
-                                                if (header) header.textContent = formatColumnHeaderTitle(colDef.title, '', isFiltered);
+                                                if (header) header.textContent = formatColumnHeaderTitle(headerTitle, '', isFiltered);
                                             }
                                         }
                                     }}
@@ -1808,10 +1812,9 @@ function OpportunitiesContent() {
                                         setChannelFilter(ch);
                                     }}
                                     selectedPhaseIds={selectedPhaseIds}
-                                    onSelectPhase={(ph) => {
-                                        const next = ph == null ? [] : [ph];
-                                        setSelectedPhaseIds(next);
-                                        setPhaseFilter(next);
+                                    onSelectPhases={(ids) => {
+                                        setSelectedPhaseIds(ids);
+                                        setPhaseFilter(ids);
                                     }}
                                     selectedAccountOwnerIds={selectedAccountOwnerIds}
                                     onSelectAccountOwners={(owners) => {
