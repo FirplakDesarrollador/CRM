@@ -3,10 +3,18 @@
 > Orden cronológico inverso (lo más reciente arriba). Una entrada por operación
 > de ingest/lint significativa. Formato: fecha — operación — resumen.
 
+## 2026-12-02 - Oportunidades: número de actividades en la columna «Actividad» (`useOpportunitiesServer`, `opportunityActivities`)
+
+- **Requerimiento:** Ver cuántas actividades tiene cada oportunidad en la lista.
+- **Causa:** Desde `b78157c` (perf 27/11) la lista ponía un resumen fijo «Sin actividad» a todas las filas.
+- **Regla:** Una sola consulta a `CRM_Actividades` por página (`.in('opportunity_id', ids)`), con `activitiesVisibleToViewer` (el asesor no cuenta las del setter). Etiqueta con el total primero: `3 act. · 1 atrasada · 1 prog.`, `2 act. · 2 programadas`, `2 act. · al día`, `Sin actividad`.
+- **Archivos:** `lib/hooks/useOpportunitiesServer.ts`, `lib/opportunityActivities.ts`, `tests/opportunityActivitiesSummary.test.ts` (nuevo), `tests/opportunityTableFilters.test.ts`, `tests/sellerVisibility.test.ts`.
+- **Pruebas:** 3 suites, 30/30 en GREEN; `tsc` sin errores.
+
 ## 2026-11-27 - Actividades: filtros «Asignado a» y «Responsable» (`/actividades`)
 
 - **Requerimiento:** Filtrar actividades por usuario asignado y por responsable.
-- **Regla:** «Asignado a» = `CRM_Actividades.user_id` (antes «Filtrar por usuario»). «Responsable» = `owner_user_id` de la oportunidad de la actividad; si no tiene oportunidad, el de su cuenta. Se combinan entre sí. Parámetro de URL `owner`. Visibles solo para quien ya veía el filtro de usuario (no asesor ni tienda). En línea, al elegir responsable se traen de Supabase sus oportunidades y cuentas (hasta 500 c/u) y sus actividades.
+- **Regla:** «Asignado a» = `CRM_Actividades.user_id` (antes «Filtrar por usuario»). «Responsable» = `owner_user_id` de la oportunidad de la actividad; si no tiene oportunidad, el de su cuenta. Se combinan entre sí y ambos admiten varios asesores (ids separados por coma en `user` y `owner` de la URL). Visibles solo para quien ya veía el filtro de usuario (no asesor ni tienda). En línea, al elegir responsable se traen de Supabase sus oportunidades y cuentas (hasta 500 c/u) y sus actividades.
 - **Archivos:** `app/actividades/page.tsx`, `components/cuentas/UserPickerFilter.tsx` (props `placeholder`, `selectedPrefix`, `testId`), `lib/activityListParams.ts`.
 - **Pruebas:** `tsc` sin errores; eslint sin problemas nuevos.
 

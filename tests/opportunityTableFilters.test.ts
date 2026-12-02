@@ -31,7 +31,7 @@ describe('Filtros internos de tabla de oportunidades', () => {
         // La propiedad 'actividades' DEBE ser un string para que el filtro interno de Handsontable
         // no muestre '[object Object]' y permita buscar por texto ("atrasada", "programada", "sin actividad").
         expect(typeof hotRow.actividades).toBe('string');
-        expect(hotRow.actividades).toBe('1 atrasada');
+        expect(hotRow.actividades).toBe('1 act. · 1 atrasada');
         expect(hotRow.actividades).not.toBe('[object Object]');
         expect(hotRow.actividades_status).toBe('overdue');
     });

@@ -49,7 +49,7 @@ describe('sellerVisibility', () => {
         expect(forSeller.label).toBe('Sin actividad');
         const forAdmin = computeOpportunityActivitySummary(activitiesVisibleToViewer(acts, 'ADMIN', ME));
         expect(forAdmin.status).toBe('scheduled');
-        expect(forAdmin.label).toBe('1 programada');
+        expect(forAdmin.label).toBe('1 act. · 1 programada');
     });
 
     it('actividades propias del asesor sí cuentan', () => {
@@ -60,7 +60,7 @@ describe('sellerVisibility', () => {
         ];
         const s = computeOpportunityActivitySummary(activitiesVisibleToViewer(acts, 'VENDEDOR', ME));
         expect(s.overdue).toBe(1);
-        expect(s.label).toBe('1 atrasada');
+        expect(s.label).toBe('1 act. · 1 atrasada');
     });
 
     it('filterOpportunities: el asesor no ve lo que creó para otro ni en "unrestricted"/"web"', () => {

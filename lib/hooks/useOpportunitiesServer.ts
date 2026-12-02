@@ -852,7 +852,7 @@ export function useOpportunitiesServer({ pageSize = DEFAULT_OPPORTUNITIES_PAGE_S
                     vendedor:CRM_Usuarios!owner_user_id(full_name)
                 `);
             // PERF: se quitó `actividades_count:CRM_Actividades(count)`. Era un conteo de actividades
-            // por cada fila (×100 por página) y la lista nunca lo mostraba (activity_summary va fijo abajo).
+            // por cada fila (×100 por página). El resumen de actividades se calcula abajo con una sola consulta por página.
 
             dataQuery = applyCommonFilters(dataQuery);
 
@@ -939,13 +939,35 @@ export function useOpportunitiesServer({ pageSize = DEFAULT_OPPORTUNITIES_PAGE_S
                 }));
             }
 
-            // actividades_count es un array de un elemento con { count: N } devuelto por Supabase embedded count.
-            // Usamos un activity_summary stub "none" para evitar cargar todos los registros de actividades en la lista.
-            let combinedResults = [...pendingLocalOpps, ...(result as any[])].map((o: any) => {
+            // Resumen de actividades (columna "Actividad"): una sola consulta para las oportunidades
+            // de esta página (no un subconteo por fila). Se aplica la misma visibilidad por usuario
+            // que en la versión sin conexión (el asesor no cuenta las actividades del setter).
+            const pageOpps = [...pendingLocalOpps, ...(result as any[])];
+            const pageOppIds = Array.from(new Set(pageOpps.map((o: any) => o.id).filter(Boolean)));
+            const actsByOpp = new Map<string, ActivityItem[]>();
+            if (pageOppIds.length > 0) {
+                const { data: pageActs, error: actsError } = await supabase
+                    .from('CRM_Actividades')
+                    .select('id, opportunity_id, user_id, fecha_inicio, fecha_fin, tipo_actividad, is_completed, is_deleted')
+                    .in('opportunity_id', pageOppIds)
+                    .eq('is_deleted', false);
+                if (actsError) {
+                    console.warn('[useOpportunitiesServer] No se pudieron cargar las actividades de la página:', actsError.message);
+                }
+                for (const act of (pageActs || []) as (ActivityItem & { opportunity_id: string })[]) {
+                    const list = actsByOpp.get(act.opportunity_id);
+                    if (list) list.push(act);
+                    else actsByOpp.set(act.opportunity_id, [act]);
+                }
+            }
+            if (isStale()) return;
+
+            let combinedResults = pageOpps.map((o: any) => {
+                const visibleActs = activitiesVisibleToViewer<ActivityItem>(actsByOpp.get(o.id) || [], userRole, currentUserId, user);
                 return {
                     ...o,
-                    actividades: [],
-                    activity_summary: { status: 'none', label: 'Sin actividad', total: 0, overdue: 0, pending: 0 }
+                    actividades: visibleActs,
+                    activity_summary: computeOpportunityActivitySummary(visibleActs)
                 };
             });
             if (searchTerm && searchTerm.trim()) {
