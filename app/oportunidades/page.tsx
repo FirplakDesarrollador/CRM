@@ -15,7 +15,7 @@ import { OpportunityFilters } from "@/components/oportunidades/OpportunityFilter
 import { QuickDateFilter, FloatingDateFilterPopover } from "@/components/oportunidades/QuickDateFilter";
 import { FloatingColumnFilterPopover, FloatingColumnFilterAnchor } from "@/components/oportunidades/FloatingColumnFilterPopover";
 import { isColumnFilterActive, formatColumnHeaderTitle } from "@/lib/opportunityColumnFilterHelpers";
-import { readPersistedPhaseIds, withoutOpportunityStatusParam } from "@/lib/opportunityPhaseListFilter";
+import { readPersistedPhaseIds, resolveAdvisorPhaseFilterDefault, withoutOpportunityStatusParam } from "@/lib/opportunityPhaseListFilter";
 import { isToolbarOwnedTableColumn } from "@/lib/tableFilterPolicy";
 import { parseHandsontableDate } from "@/lib/dateFilterHelpers";
 import { computeOpportunityActivitySummary } from "@/lib/opportunityActivities";
@@ -42,7 +42,7 @@ import 'handsontable/styles/ht-theme-main.min.css';
 const HotTable = dynamic(() => import('@/components/HotTableWrapper'), { ssr: false });
 
 function OpportunitiesContent() {
-    const { user: currentUser, role: userRole } = useCurrentUser();
+    const { user: currentUser, role: userRole, isVendedor, isLoading: userLoading } = useCurrentUser();
     const searchParams = useSearchParams();
     const router = useRouter();
 
@@ -101,7 +101,9 @@ function OpportunitiesContent() {
         sortField,
         sortAsc,
         idFilter,
-        setIdFilter
+        setIdFilter,
+        phases: phaseCatalog,
+        phasesReady
     } = useOpportunitiesServer({ pageSize: 100, initialStatus: 'all', ignorePersistedStatus: true });
 
     const { tableContainerRef, sentinelRef, triggerLoadMore } = useInfiniteScroll({
@@ -138,6 +140,7 @@ function OpportunitiesContent() {
         colKey: 'creada' | 'cierre';
     } | null>(null);
     const [headerColumnFilterAnchor, setHeaderColumnFilterAnchor] = useState<FloatingColumnFilterAnchor | null>(null);
+    const advisorPhaseDefaultSettledRef = useRef(false);
 
     const handleSort = (field: string) => {
         if (sortField === field) {
@@ -348,8 +351,13 @@ function OpportunitiesContent() {
         const segmentNum = initialSegment ? Number(initialSegment) : null;
         setSegmentFilter(segmentNum);
         setSelectedSegment(segmentNum);
-        setPhaseFilter(initialPhaseIds);
-        setSelectedPhaseIds(initialPhaseIds);
+        if (initialPhaseIds.length > 0) {
+            setPhaseFilter(initialPhaseIds);
+            setSelectedPhaseIds(initialPhaseIds);
+        } else if (!advisorPhaseDefaultSettledRef.current) {
+            setPhaseFilter(initialPhaseIds);
+            setSelectedPhaseIds(initialPhaseIds);
+        }
         const countryNum = initialCountry ? Number(initialCountry) : null;
         setCountryFilter(countryNum);
         setSelectedCountry(countryNum);
@@ -378,6 +386,30 @@ function OpportunitiesContent() {
         setUserFilter(initialTab as any);
         setTab(initialTab as any);
     }, [searchParams, currentUser]);
+
+    // Asesor: preseleccionar fases abiertas de sus canales (sin ganada/perdida),
+    // sin pisar un filtro de URL/sesión ni un Limpiar ya hecho en esta visita.
+    useEffect(() => {
+        if (advisorPhaseDefaultSettledRef.current) return;
+        if (userLoading || !phasesReady) return;
+        advisorPhaseDefaultSettledRef.current = true;
+
+        const savedState = typeof window !== 'undefined' ? sessionStorage.getItem('crm_oportunidades_state') : null;
+        const saved = new URLSearchParams(savedState || '');
+        const persisted = readPersistedPhaseIds(
+            searchParams.get('phases') || saved.get('phases'),
+            searchParams.get('phase') || saved.get('phase')
+        );
+        const defaults = resolveAdvisorPhaseFilterDefault({
+            isVendedor,
+            persistedPhaseIds: persisted,
+            phases: phaseCatalog,
+            channelIds: currentUser?.canales,
+        });
+        if (!defaults) return;
+        setSelectedPhaseIds(defaults);
+        setPhaseFilter(defaults);
+    }, [userLoading, phasesReady, isVendedor, phaseCatalog, currentUser?.canales, searchParams, setPhaseFilter]);
 
     // Restore state from sessionStorage if navigating from sidebar (empty query)
     useEffect(() => {

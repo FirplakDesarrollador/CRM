@@ -8,7 +8,9 @@ import {
     buildPhaseFilterOptions,
     normalizePhaseFilterValue,
     opportunityMatchesPhaseIds,
+    defaultAdvisorOpenPhaseIds,
     readPersistedPhaseIds,
+    resolveAdvisorPhaseFilterDefault,
     resolvePhaseIdQuery,
     serializePhaseIds,
     withoutOpportunityStatusParam,
@@ -92,6 +94,70 @@ describe('Filtro de fases del listado (reemplaza el de estado)', () => {
         expect(page).toContain('(${selectedPhaseIds.length})');
         expect(page).not.toMatch(/const next = ph == null \? \[\] : \[ph\]/);
     });
+
+    it('el default de un asesor preselecciona las fases abiertas de sus canales, no las cerradas', () => {
+        const asesorCatalog = [
+            ...catalog,
+            { id: 62, nombre: 'Cerrada Perdida', canal_id: 'OBRAS_NAC', orden: 7, is_active: true },
+            { id: 88, nombre: 'Cerrada Perdida', canal_id: 'PROPIO', orden: 7, is_active: true },
+            { id: 201, nombre: '1 Visita', canal_id: 'DIST_NAC', orden: 1, is_active: true },
+            { id: 202, nombre: 'Cerrada ganada', canal_id: 'DIST_NAC', orden: 6, is_active: true },
+            { id: 203, nombre: 'Cerrada Perdida', canal_id: 'DIST_NAC', orden: 7, is_active: true },
+        ];
+
+        const obras = defaultAdvisorOpenPhaseIds(asesorCatalog, ['OBRAS_NAC']);
+        expect(obras).toEqual([-1, 56, 57]);
+        expect(obras).not.toContain(61);
+        expect(obras).not.toContain(62);
+        expect(obras).not.toContain(97);
+
+        const dist = defaultAdvisorOpenPhaseIds(asesorCatalog, ['DIST_NAC']);
+        expect(dist).toEqual([-1, 201]);
+        expect(dist).not.toContain(202);
+        expect(dist).not.toContain(203);
+
+        const varios = defaultAdvisorOpenPhaseIds(asesorCatalog, ['OBRAS_NAC', 'PROPIO']);
+        expect(varios).toEqual([-1, 56, 57, 82]);
+        expect(varios).not.toEqual(expect.arrayContaining([61, 62, 87, 88]));
+
+        const todos = defaultAdvisorOpenPhaseIds(asesorCatalog, []);
+        expect(todos).toEqual(expect.arrayContaining([-1, 56, 57, 82, 201]));
+        expect(todos.some((id) => [61, 62, 87, 88, 202, 203].includes(id))).toBe(false);
+
+        expect(resolveAdvisorPhaseFilterDefault({
+            isVendedor: true,
+            persistedPhaseIds: [],
+            phases: asesorCatalog,
+            channelIds: ['DIST_NAC'],
+        })).toEqual([-1, 201]);
+
+        expect(resolveAdvisorPhaseFilterDefault({
+            isVendedor: false,
+            persistedPhaseIds: [],
+            phases: asesorCatalog,
+            channelIds: ['DIST_NAC'],
+        })).toBeNull();
+
+        expect(resolveAdvisorPhaseFilterDefault({
+            isVendedor: true,
+            persistedPhaseIds: [202],
+            phases: asesorCatalog,
+            channelIds: ['DIST_NAC'],
+        })).toBeNull();
+
+        expect(resolveAdvisorPhaseFilterDefault({
+            isVendedor: true,
+            persistedPhaseIds: [],
+            phases: [],
+            channelIds: ['DIST_NAC'],
+        })).toBeNull();
+
+        const page = readFileSync(path.join(root, 'app', 'oportunidades', 'page.tsx'), 'utf8');
+        expect(page).toContain('resolveAdvisorPhaseFilterDefault');
+        expect(page).toContain('advisorPhaseDefaultSettledRef');
+        expect(page).toContain('isVendedor');
+    });
+
 });
 
 describe('Fecha estimada en el informe de oportunidades', () => {

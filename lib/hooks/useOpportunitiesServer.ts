@@ -142,6 +142,7 @@ export function useOpportunitiesServer({ pageSize = DEFAULT_OPPORTUNITIES_PAGE_S
     const allPhasesRef = useRef<PhaseCatalogItem[]>([]);
     const phasesLoadedRef = useRef(false);
     const [phasesReady, setPhasesReady] = useState(false); // State to trigger re-render
+    const [phaseCatalog, setPhaseCatalog] = useState<PhaseCatalogItem[]>([]);
 
     // User Context - uses useCurrentUser to respect viewMode
     const { user, role: userRole, isVendedor } = useCurrentUser();
@@ -196,7 +197,7 @@ export function useOpportunitiesServer({ pageSize = DEFAULT_OPPORTUNITIES_PAGE_S
                 try {
                     const { data, error } = await supabase
                         .from('CRM_FasesOportunidad')
-                        .select('id, nombre, canal_id, orden');
+                        .select('id, nombre, canal_id, orden, is_active');
                     if (!error && data && data.length > 0) {
                         phases = data;
                     } else {
@@ -209,6 +210,7 @@ export function useOpportunitiesServer({ pageSize = DEFAULT_OPPORTUNITIES_PAGE_S
 
             if (phases && phases.length > 0) {
                 allPhasesRef.current = phases;
+                setPhaseCatalog(phases);
                 // Ganada / perdida se calcula SOLO por la fase (nombre, sin tildes ni mayúsculas).
                 const { won, lost } = splitPhaseIdsByOutcome(phases);
 
@@ -1095,6 +1097,8 @@ export function useOpportunitiesServer({ pageSize = DEFAULT_OPPORTUNITIES_PAGE_S
         sortField,
         sortAsc,
 
-        refresh: () => fetchOpportunities(false)
+        refresh: () => fetchOpportunities(false),
+        phases: phaseCatalog,
+        phasesReady
     };
 }

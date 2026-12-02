@@ -9,7 +9,7 @@
 
 import { expandSelectedPhaseIds, selectPhasesForPicker, type PhaseCatalogItem } from './opportunityPhaseCatalog';
 import { PROSPECTO_PHASE_ID } from './opportunityColumnFilterHelpers';
-import { normalizePhaseName } from './opportunityPhase';
+import { isClosedPhaseName, normalizePhaseName } from './opportunityPhase';
 
 export { PROSPECTO_PHASE_ID };
 
@@ -109,6 +109,57 @@ export function buildPhaseFilterOptions(
         { id: PROSPECTO_PHASE_ID, label: 'Prospecto (Sin fase)', nombre: 'Prospecto (Sin fase)', canalId: null },
         ...options,
     ];
+}
+
+
+/**
+ * Fases que un asesor ve preseleccionadas al abrir el listado: todas las etapas
+ * activas de sus canales visibles, más Prospecto (sin fase), excepto las
+ * cerradas ganada/perdida. El catálogo no trae un flag de cierre; se usa
+ * `isClosedPhaseName` / `getPhaseOutcomeByName`, la misma regla que el resto del CRM.
+ */
+export function defaultAdvisorOpenPhaseIds(
+    phases: readonly PhaseCatalogItem[] | null | undefined,
+    channelIds?: readonly string[] | null,
+): number[] {
+    const channels = Array.from(new Set((channelIds || []).filter((id): id is string => Boolean(id))));
+    const options = channels.length === 0
+        ? buildPhaseFilterOptions(phases, null)
+        : [
+            ...buildPhaseFilterOptions(phases, channels[0]).filter((option) => option.id === PROSPECTO_PHASE_ID),
+            ...channels.flatMap((channel) => (
+                buildPhaseFilterOptions(phases, channel).filter((option) => option.id !== PROSPECTO_PHASE_ID)
+            )),
+        ];
+
+    const ids: number[] = [];
+    const seen = new Set<number>();
+    for (const option of options) {
+        if (seen.has(option.id)) continue;
+        if (option.id !== PROSPECTO_PHASE_ID && isClosedPhaseName(option.nombre)) continue;
+        seen.add(option.id);
+        ids.push(option.id);
+    }
+    return ids;
+}
+
+export interface AdvisorPhaseDefaultInput {
+    isVendedor: boolean;
+    persistedPhaseIds?: readonly number[] | null;
+    phases?: readonly PhaseCatalogItem[] | null;
+    channelIds?: readonly string[] | null;
+}
+
+/**
+ * `null` = no aplicar default (hay filtro guardado/URL, el usuario no es asesor,
+ * o el catálogo aún no está). Si aplica, devuelve los ids a preseleccionar.
+ */
+export function resolveAdvisorPhaseFilterDefault(input: AdvisorPhaseDefaultInput): number[] | null {
+    const persisted = normalizePhaseFilterValue(input.persistedPhaseIds ?? []);
+    if (persisted.length > 0) return null;
+    if (!input.isVendedor) return null;
+    if (!input.phases || input.phases.length === 0) return null;
+    return defaultAdvisorOpenPhaseIds(input.phases, input.channelIds);
 }
 
 export interface PhaseIdQuery {
