@@ -213,6 +213,9 @@ function ActivitiesContent() {
         }
         return "";
     });
+    // Ambos filtros admiten varios asesores: se guardan como ids separados por coma (en la URL, ?user=a,b)
+    const filterUserIds = useMemo(() => filterUser.split(',').filter(Boolean), [filterUser]);
+    const filterOwnerIds = useMemo(() => filterOwner.split(',').filter(Boolean), [filterOwner]);
     const [filterStatus, setFilterStatus] = useState<ActivityStatus>(() => {
         const fromUrl = searchParams.get('status');
         if (fromUrl) return (fromUrl as any);
@@ -559,14 +562,14 @@ function ActivitiesContent() {
             if (filterSubclassification && act.subclasificacion_id != filterSubclassification) return false;
 
             // 3. Asignado a (usuario de la actividad)
-            if (filterUser && act.user_id !== filterUser) return false;
+            if (filterUserIds.length > 0 && !(act.user_id && filterUserIds.includes(act.user_id))) return false;
 
             // 3b. Responsable: dueño de la oportunidad; si no tiene oportunidad, dueño de la cuenta
-            if (filterOwner) {
+            if (filterOwnerIds.length > 0) {
                 const opp = act.opportunity_id ? oppMap.get(act.opportunity_id) : null;
                 const acc = act.account_id ? accMap.get(act.account_id) : (opp?.account_id ? accMap.get(opp.account_id) : null);
                 const ownerId = opp?.owner_user_id || acc?.owner_user_id || null;
-                if (ownerId !== filterOwner) return false;
+                if (!ownerId || !filterOwnerIds.includes(ownerId)) return false;
             }
 
             // 4. NEW: Estado
@@ -603,7 +606,7 @@ function ActivitiesContent() {
         });
 
         return filtered;
-    }, [activities, filterType, filterClassification, filterSubclassification, debouncedSearchQuery, canViewAll, activeUserId, collaborativeOppIds, filterUser, filterOwner, filterStatus, omitCompleted, filterChannel, filterDateFrom, filterDateTo, opportunities, accounts, contacts, serverPhoneMatches]);
+    }, [activities, filterType, filterClassification, filterSubclassification, debouncedSearchQuery, canViewAll, activeUserId, collaborativeOppIds, filterUserIds, filterOwnerIds, filterStatus, omitCompleted, filterChannel, filterDateFrom, filterDateTo, opportunities, accounts, contacts, serverPhoneMatches]);
 
     // Count overdue activities for badge (computed from role-filtered but ignoring current status filter)
     const overdueCount = useMemo(() => {
@@ -727,14 +730,14 @@ function ActivitiesContent() {
 
     // Direct Supabase load when filtering by a specific advisor in /actividades
     useEffect(() => {
-        if (!filterUser || !canViewAll || typeof navigator === 'undefined' || !navigator.onLine) return;
+        if (filterUserIds.length === 0 || !canViewAll || typeof navigator === 'undefined' || !navigator.onLine) return;
         let cancelled = false;
         (async () => {
             try {
                 const { data, error } = await supabase
                     .from('CRM_Actividades')
                     .select('*')
-                    .eq('user_id', filterUser)
+                    .in('user_id', filterUserIds)
                     .eq('is_deleted', false)
                     .order('updated_at', { ascending: false })
                     .limit(1000);
@@ -746,20 +749,20 @@ function ActivitiesContent() {
             }
         })();
         return () => { cancelled = true; };
-    }, [filterUser, canViewAll]);
+    }, [filterUserIds, canViewAll]);
 
     // Filtro por responsable: la copia local puede no tener todas sus oportunidades/actividades,
     // así que en línea se traen de Supabase sus oportunidades y cuentas, y las actividades de estas.
     useEffect(() => {
-        if (!filterOwner || !canViewAll || typeof navigator === 'undefined' || !navigator.onLine) return;
+        if (filterOwnerIds.length === 0 || !canViewAll || typeof navigator === 'undefined' || !navigator.onLine) return;
         let cancelled = false;
         const chunk = <T,>(arr: T[], size: number): T[][] =>
             Array.from({ length: Math.ceil(arr.length / size) }, (_, i) => arr.slice(i * size, i * size + size));
         (async () => {
             try {
                 const [oppsRes, accsRes] = await Promise.all([
-                    supabase.from('CRM_Oportunidades').select('*').eq('owner_user_id', filterOwner).order('updated_at', { ascending: false }).limit(500),
-                    supabase.from('CRM_Cuentas').select('*').eq('owner_user_id', filterOwner).order('updated_at', { ascending: false }).limit(500),
+                    supabase.from('CRM_Oportunidades').select('*').in('owner_user_id', filterOwnerIds).order('updated_at', { ascending: false }).limit(1000),
+                    supabase.from('CRM_Cuentas').select('*').in('owner_user_id', filterOwnerIds).order('updated_at', { ascending: false }).limit(1000),
                 ]);
                 if (cancelled) return;
                 const opps = (!oppsRes.error && Array.isArray(oppsRes.data)) ? oppsRes.data : [];
@@ -780,7 +783,7 @@ function ActivitiesContent() {
             }
         })();
         return () => { cancelled = true; };
-    }, [filterOwner, canViewAll]);
+    }, [filterOwnerIds, canViewAll]);
 
     // JIT Hydration: Cuando las actividades visibles tienen oportunidad o cuenta
     // que no está en la caché local (por ej. registros más antiguos que el límite
@@ -918,15 +921,17 @@ function ActivitiesContent() {
                         {canViewAll && (
                             <>
                                 <UserPickerFilter
-                                    selectedUserId={filterUser}
-                                    onUserSelect={(id) => setFilterUser(id || "")}
+                                    multiple
+                                    selectedUserIds={filterUserIds}
+                                    onUsersSelect={(ids) => setFilterUser(ids.join(','))}
                                     placeholder="Asignado a"
                                     selectedPrefix="Asignado a"
                                     testId="activities-assigned-filter"
                                 />
                                 <UserPickerFilter
-                                    selectedUserId={filterOwner}
-                                    onUserSelect={(id) => setFilterOwner(id || "")}
+                                    multiple
+                                    selectedUserIds={filterOwnerIds}
+                                    onUsersSelect={(ids) => setFilterOwner(ids.join(','))}
                                     placeholder="Responsable"
                                     selectedPrefix="Responsable"
                                     testId="activities-owner-filter"

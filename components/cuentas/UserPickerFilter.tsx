@@ -53,8 +53,8 @@ export function UserPickerFilter({
         ? selectedUserIds.length === 0
             ? placeholder
             : selectedUserIds.length === 1 && selectedUser
-                ? selectedUser.full_name
-                : `${selectedUserIds.length} usuarios`
+                ? (selectedPrefix ? `${selectedPrefix}: ${selectedUser.full_name}` : selectedUser.full_name)
+                : (selectedPrefix ? `${selectedPrefix}: ${selectedUserIds.length} usuarios` : `${selectedUserIds.length} usuarios`)
         : selectedUser
             ? (selectedPrefix ? `${selectedPrefix}: ${selectedUser.full_name}` : selectedUser.full_name)
             : placeholder;
