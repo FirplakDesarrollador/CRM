@@ -3,7 +3,13 @@
 > Orden cronológico inverso (lo más reciente arriba). Una entrada por operación
 > de ingest/lint significativa. Formato: fecha — operación — resumen.
 
-## 2026-12-03 - Lead web: categoría obligatoria al entrar desde WordPress (`categoryInference`)
+## 2026-12-03 - Actividades: «Asignado a» carga todas las no borradas (`hydrateAdvisorActivities`)
+
+- **Requerimiento:** Un coordinador que filtra `/actividades` por un asesor (vista Todo, estado Todos) debe ver sus pendientes y atrasadas reales, no un recorte de las más recién modificadas.
+- **Causa:** La carga directa hacía `.limit(1000)` ordenado por `updated_at` descendente. La sync inicial solo guarda las 3.000 más recientes de toda la empresa. El badge «Atrasadas» contaba esa copia local sin aplicar el asesor elegido.
+- **Regla:** Con red, `hydrateAdvisorActivities` pagina con `.range` de 1.000 hasta agotar (tope de seguridad 100.000), pendientes primero, y solo inserta lo que no está en Dexie ni en el outbox. El badge usa el mismo rol y los mismos `user_id` que el filtro. Sin red, asesor y tienda no cambian.
+- **Archivos:** `lib/serverHydration.ts`, `lib/activityOverdue.ts`, `app/actividades/page.tsx`, `lib/advisorActivitiesHydration.test.ts`.
+- **Páginas afectadas:** `wiki/pages/actividades.md`, `wiki/LOG.md`.
 
 - **Requerimiento:** Ningún lead de la web crea una oportunidad, ni se anexa a una abierta, sin `categoria_oportunidad` válida. WordPress a veces manda vacío, `''` o `-`.
 - **Regla:** Si llega al menos un valor distinto de vacío o `-`, se conserva tal cual. Si no, `resolveLeadCategory` mira en orden la URL (sin Google ni query string), el nombre y los comentarios. Varias coincidencias en la misma fuente se unen en el orden Baños, Cocinas, Zona de Labores, Hidromasajes, Carpintería de obras, Accesorios. Sin coincidencia: `Deseo contactar un asesor`. En un duplicado de 24 h solo se completa la categoría si la abierta está vacía o es `-`. El monto mínimo usa la categoría ya resuelta. La respuesta añade `categoria_aplicada`.

@@ -18,6 +18,8 @@
  *   oportunidades de las que no es dueño. Las cuentas sí se guardan.
  * - Cuentas, contactos y oportunidades de referencia no se recortan por dueño.
  *   La excepción de cartera se aplica en las vistas, no al guardar estas filas.
+ * - «Asignado a» (coordinador o admin): trae todas las actividades no borradas de esos
+ *   usuarios, en páginas de 1.000 y con las pendientes primero. Asesor y tienda no.
  */
 import { db } from '@/lib/db';
 import { supabase } from '@/lib/supabase';
@@ -31,6 +33,7 @@ const MAX_SEARCH_MATCHES = 100;
 const MAX_SEARCH_ACTIVITIES = 2000;
 const MAX_OPPORTUNITY_ACTIVITIES = 5000;
 const MAX_OWN_ACTIVITIES = 30000;
+const MAX_ADVISOR_ACTIVITIES = 100_000;
 const OWN_HISTORY_MONTHS = 12;
 
 type Viewer = { viewerId?: string | null; viewerRole?: string | null; viewerEmail?: string | null; esTienda?: boolean | null };
@@ -240,6 +243,56 @@ export async function hydrateOwnActivities(userId: string, now: Date = new Date(
 
     await hydrateReferences(rows, viewer ? { ...viewer, viewerId: viewer.viewerId || userId } : undefined);
     return addMissing('activities', 'CRM_Actividades', rows);
+}
+
+/**
+ * Actividades no borradas de los asesores elegidos en «Asignado a».
+ *
+ * La sincronización inicial solo trae las 3.000 más recientes de toda la empresa
+ * y la carga anterior pedía `.limit(1000)` ordenado por `updated_at`. Las pendientes
+ * viejas (p. ej. un Seguimiento Setter de noviembre) no entraban a Dexie, y el total
+ * y el badge de /actividades se calculaban sobre esa copia incompleta.
+ *
+ * Pide páginas de 1.000 con `.range` hasta agotar. Las no completadas van primero
+ * (`is_completed` ascendente) para que el badge y las pendientes aparezcan antes
+ * de bajar el historial terminado. No escribe en Supabase, no pisa filas locales
+ * ni cambios pendientes, y un asesor o una tienda no traen actividades ajenas.
+ */
+export async function hydrateAdvisorActivities(
+    userIds: string[],
+    viewer: Viewer,
+    options?: { isCancelled?: () => boolean }
+): Promise<number> {
+    const ids = Array.from(new Set((userIds || []).map(id => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)));
+    if (ids.length === 0 || !isOnline()) return 0;
+    if (sellerActivitiesOnly(viewer)) return 0;
+
+    let added = 0;
+    const seen: Row[] = [];
+    for (let from = 0; from < MAX_ADVISOR_ACTIVITIES; from += PAGE_SIZE) {
+        if (options?.isCancelled?.()) break;
+        const to = Math.min(from + PAGE_SIZE, MAX_ADVISOR_ACTIVITIES) - 1;
+        const { data, error } = await supabase
+            .from('CRM_Actividades')
+            .select('*')
+            .eq('is_deleted', false)
+            .in('user_id', ids)
+            .order('is_completed', { ascending: true })
+            .order('fecha_inicio', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to);
+        if (error) throw error;
+        const page = ((data || []) as Row[]).filter(row => row && row.id);
+        if (options?.isCancelled?.()) break;
+        added += await addMissing('activities', 'CRM_Actividades', page);
+        seen.push(...page);
+        if (page.length < to - from + 1) break;
+    }
+
+    if (!options?.isCancelled?.() && seen.length > 0) {
+        await hydrateReferences(seen, viewer);
+    }
+    return added;
 }
 
 /**

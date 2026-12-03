@@ -2045,6 +2045,31 @@ Tags:
 
 ---
 
+## [Bug ID: 20261203-02]
+
+Context:
+Listado `/actividades` al filtrar «Asignado a» como coordinador (`app/actividades/page.tsx`, `lib/serverHydration.ts`). Caso Christian Alvarez Roman, vista Todo, estado Todos, orden Fecha reciente.
+
+Problem:
+La pantalla mostraba «Total de registros: 232» y un badge «Atrasadas» de unas tres cifras. En Supabase ese asesor tiene 2714 actividades no borradas, 642 pendientes y unas 495 atrasadas por día de calendario. Las pendientes viejas, por ejemplo un Seguimiento Setter del 3 de noviembre, no aparecían.
+
+Root Cause:
+La carga directa pedía solo las 1000 actividades más recién modificadas (`.limit(1000)` + `updated_at` descendente). La sync inicial tampoco pasa de las 3000 más recientes de toda la empresa, y el relleno de actividades propias no corre para el asesor filtrado. El badge contaba la copia local completa del coordinador, sin el `user_id` elegido. «Omitir terminadas», el rango de fechas y la Agenda no explican la ausencia de esas pendientes: en Todo no hay recorte de Agenda y, sin fechas, el total solo excluye las ya hechas.
+
+Fix Applied:
+1. `hydrateAdvisorActivities` pagina con `.range` de 1000 hasta agotar, pendientes primero, sin pisar Dexie ni el outbox.
+2. `countScopedOverdueActivities` aplica el rol y los asesores elegidos antes de contar el día calendario.
+3. Pruebas permanentes en `lib/advisorActivitiesHydration.test.ts`.
+4. Registro `INC-2026-024` (R6).
+
+Prevention Rule:
+**Al filtrar actividades por asesor, no cerrar la lectura en 1000 filas**: paginar con un orden estable (`is_completed`, `fecha_inicio`, `id`) hasta que la página venga corta, y calcular el badge sobre ese mismo conjunto. Asesor, tienda y modo sin red no deben disparar esa lectura.
+
+Tags:
+[actividades] [asignado-a] [paginacion] [atrasadas] [dexie] [r6]
+
+---
+
 ## [Bug ID: 20261203-01]
 
 Context:

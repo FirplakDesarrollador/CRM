@@ -39,7 +39,8 @@ import { useActivityFollowUp } from '@/components/activities/ActivityFollowUp';
 import { isB2COnlyActivityClassification, userHasB2CAccess } from '@/lib/b2c';
 import { getCellphoneSearchDigits, findPhoneMatchesLocal, findPhoneMatchesServer, opportunityMatchesPhone, PhoneSearchMatches } from '@/lib/phoneSearch';
 import { supabase } from '@/lib/supabase';
-import { hydrateActivitiesForSearch, hydrateActivityById } from '@/lib/serverHydration';
+import { hydrateActivitiesForSearch, hydrateActivityById, hydrateAdvisorActivities } from '@/lib/serverHydration';
+import { countScopedOverdueActivities } from '@/lib/activityOverdue';
 import { activityListHref, activityModalUrlDecision, mergeActivityListSearchParams, type ActivityListUrlState } from '@/lib/activityListParams';
 import { sortActivities, splitUpToDateSections } from '@/lib/activityAgendaSections';
 import { matchesSearchTokens } from '@/lib/utils';
@@ -608,23 +609,13 @@ function ActivitiesContent() {
         return filtered;
     }, [activities, filterType, filterClassification, filterSubclassification, debouncedSearchQuery, canViewAll, activeUserId, collaborativeOppIds, filterUserIds, filterOwnerIds, filterStatus, omitCompleted, filterChannel, filterDateFrom, filterDateTo, opportunities, accounts, contacts, serverPhoneMatches]);
 
-    // Count overdue activities for badge (computed from role-filtered but ignoring current status filter)
-    const overdueCount = useMemo(() => {
-        const sourceActivities = activities || [];
-        if (sourceActivities.length === 0) return 0;
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        return sourceActivities.filter(act => {
-            if (!canViewAll) {
-                if (!activeUserId || act.user_id !== activeUserId) return false;
-            }
-            if (act.is_completed) return false;
-            if (act.is_deleted) return false;
-            const actDate = new Date(act.fecha_inicio);
-            actDate.setHours(0, 0, 0, 0);
-            return actDate < today;
-        }).length;
-    }, [activities, canViewAll, activeUserId, collaborativeOppIds]);
+    // Badge «Atrasadas»: mismo alcance de rol y de «Asignado a» que la lista, sin el filtro de estado.
+    // Ignora el estado actual para que el número siga visible al elegir Pendientes o Todos.
+    const overdueCount = useMemo(() => countScopedOverdueActivities(activities, {
+        canViewAll,
+        activeUserId,
+        filterUserIds,
+    }), [activities, canViewAll, activeUserId, filterUserIds]);
 
     // Deep linking: abre el modal por ?id= y, si no está en Dexie, la trae del servidor.
     // Va después de los useMemo que dependen de activeUserId: si el efecto lo captura antes,
@@ -728,28 +719,25 @@ function ActivitiesContent() {
         onLoadMore: () => setDisplayLimit(prev => prev + 20),
     });
 
-    // Direct Supabase load when filtering by a specific advisor in /actividades
+    // Direct Supabase load when filtering by a specific advisor in /actividades.
+    // Pages every non-deleted activity (pending first). Offline keeps the local copy.
     useEffect(() => {
         if (filterUserIds.length === 0 || !canViewAll || typeof navigator === 'undefined' || !navigator.onLine) return;
         let cancelled = false;
         (async () => {
             try {
-                const { data, error } = await supabase
-                    .from('CRM_Actividades')
-                    .select('*')
-                    .in('user_id', filterUserIds)
-                    .eq('is_deleted', false)
-                    .order('updated_at', { ascending: false })
-                    .limit(1000);
-                if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
-                    await db.activities.bulkPut(data as LocalActivity[]);
-                }
+                await hydrateAdvisorActivities(filterUserIds, {
+                    viewerId: user?.id || activeUserId || null,
+                    viewerRole: role,
+                    viewerEmail: user?.email ?? null,
+                    esTienda: tiendaScoped,
+                }, { isCancelled: () => cancelled });
             } catch (err) {
-                console.warn('[ActivitiesPage] Direct advisor activities fetch warning:', err);
+                if (!cancelled) console.warn('[ActivitiesPage] Direct advisor activities fetch warning:', err);
             }
         })();
         return () => { cancelled = true; };
-    }, [filterUserIds, canViewAll]);
+    }, [filterUserIds, canViewAll, role, user?.id, user?.email, activeUserId, tiendaScoped]);
 
     // Filtro por responsable: la copia local puede no tener todas sus oportunidades/actividades,
     // así que en línea se traen de Supabase sus oportunidades y cuentas, y las actividades de estas.
