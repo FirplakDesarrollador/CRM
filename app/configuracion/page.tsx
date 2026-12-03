@@ -963,7 +963,7 @@ function ConfigPageContent() {
                                             </div>
                                             <p className="text-xs text-slate-500 font-semibold">{log.details}</p>
                                             <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                                                <span className="font-bold text-slate-500">{log.user_email}</span>
+                                                <span className="font-bold text-slate-500">{log.user_email?.trim() || "—"}</span>
                                                 <span>•</span>
                                                 <span className={cn(
                                                     "font-bold uppercase tracking-wide px-1 rounded-[4px]",

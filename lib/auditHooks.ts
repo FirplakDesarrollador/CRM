@@ -23,7 +23,7 @@ export function registerAuditHooks(db: any) {
         table.hook('creating', function (primKey: any, obj: any, transaction: any) {
             if (db.isPulling) return;
 
-            const userEmail = useUserStore.getState().user?.email || 'Usuario Offline';
+            const userEmail = useUserStore.getState().user?.email?.trim() || '';
             const entityTable = tableMapping[tableName];
 
             // Clonar obj para evitar efectos secundarios en la base de datos
@@ -68,7 +68,7 @@ export function registerAuditHooks(db: any) {
         table.hook('updating', function (mods: any, primKey: any, obj: any, transaction: any) {
             if (db.isPulling) return;
 
-            const userEmail = useUserStore.getState().user?.email || 'Usuario Offline';
+            const userEmail = useUserStore.getState().user?.email?.trim() || '';
             const entityTable = tableMapping[tableName];
 
             // Clonar mods y obj para evitar accesos asíncronos fuera de transacción

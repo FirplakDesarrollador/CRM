@@ -22,6 +22,7 @@ import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { handleEntityLinkClick } from "@/lib/utils/navigation";
 import { formatColombiaDateTime } from "@/lib/date-utils";
 import { isToolbarOwnedTableColumn } from "@/lib/tableFilterPolicy";
+import { personInitials } from "@/lib/localUserDirectory";
 import dynamic from 'next/dynamic';
 
 const HotTable = dynamic(() => import('@/components/HotTableWrapper'), { ssr: false });
@@ -405,7 +406,7 @@ function AccountsContent() {
             canal_id: acc.canal_id || "-",
             tipo: acc.subclasificacion_id || "",
             potencial_venta: acc.potencial_venta || 0,
-            vendedor: acc.owner_name || "Sin asignar",
+            vendedor: acc.owner_name?.trim() || "",
             nivel: acc.nivel_premium || "-",
             creacion: formatColombiaDateTime(acc.created_at),
             actualizado: acc.updated_at ? new Date(acc.updated_at).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' }) : "-",
@@ -478,8 +479,13 @@ function AccountsContent() {
         },
         { data: 'vendedor', title: 'Vendedor', readOnly: true, width: colWidths['vendedor'] || 170, wordWrap: false,
             renderer(_: any, td: HTMLTableCellElement, __: number, ___: number, ____: string, value: any) {
-                const name = value || 'Sin asignar';
-                const initials = name.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase();
+                const name = typeof value === 'string' ? value.trim() : '';
+                const initials = personInitials(name);
+                if (!initials) {
+                    td.innerHTML = `<span style="font-size:12.5px;color:#94a3b8;font-weight:500;">—</span>`;
+                    td.style.overflow = 'hidden';
+                    return td;
+                }
                 let hash = 0;
                 for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
                 const hue = Math.abs(hash) % 360;
@@ -666,12 +672,16 @@ function AccountsContent() {
                                     </div>
                                     <div className="col-span-2">
                                         <span className="block text-slate-400 mb-1">Vendedor</span>
-                                        <div className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
-                                            <div className="w-5 h-5 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-[9px] font-bold">
-                                                <User className="w-3 h-3" />
+                                        {acc.owner_name?.trim() ? (
+                                            <div className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
+                                                <div className="w-5 h-5 shrink-0 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-[9px] font-bold">
+                                                    <User className="w-3 h-3" />
+                                                </div>
+                                                <span className="truncate">{acc.owner_name.trim()}</span>
                                             </div>
-                                            <span className="truncate">{acc.owner_name || "Sin asignar"}</span>
-                                        </div>
+                                        ) : (
+                                            <span className="font-medium text-slate-400">—</span>
+                                        )}
                                     </div>
                                 </div>
                             </a>

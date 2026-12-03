@@ -11,6 +11,7 @@ import { matchesSearchTokens, getSearchTokens } from '@/lib/utils';
 import { getCellphoneSearchDigits, findPhoneMatchesServer, findPhoneMatchesLocal } from '@/lib/phoneSearch';
 import { buildAccountTokenOrFilter } from '@/lib/accountSearchHelpers';
 import { sameArrayValues } from '@/lib/listQueryHelpers';
+import { loadLocalUserDirectory, resolveUserDisplayName } from '@/lib/localUserDirectory';
 
 export type AccountServer = {
     id: string;
@@ -260,11 +261,15 @@ export function useAccountsServer({
 
                 const totalCount = localAccounts.length;
                 const paginatedAccounts = localAccounts.slice(from, to + 1);
+                const userDirectory = await loadLocalUserDirectory({
+                    database: db,
+                    sessionUser: user ? { id: user.id, full_name: user.full_name, email: user.email } : null,
+                });
 
                 const flattenedResults = paginatedAccounts.map(item => ({
                     ...item,
-                    owner_name: 'Usuario Offline',
-                    creator_name: 'Usuario Offline',
+                    owner_name: resolveUserDisplayName(userDirectory, item.owner_user_id, item.created_by) || null,
+                    creator_name: resolveUserDisplayName(userDirectory, item.created_by) || null,
                     contact_count: 0,
                     potencial_venta: (allOpps as any[])
                         .filter(o => 
@@ -540,7 +545,7 @@ export function useAccountsServer({
                 useSyncStore.getState().setIsLoadingData(false);
             }
         }
-    }, [currentUserId, user?.email, user?.es_tienda, seesAllPortfolio, scopeAccounts, subordinatesReady, pageSize, lightweight, searchTerm, assignedUserId, isVendedor, userRole, subordinateIds, channelFilter, subclassificationFilter, nivelPremiumFilter, startDate, endDate, sortField, sortAsc, webFilter]);
+    }, [currentUserId, user, seesAllPortfolio, scopeAccounts, subordinatesReady, pageSize, lightweight, searchTerm, assignedUserId, isVendedor, userRole, subordinateIds, channelFilter, subclassificationFilter, nivelPremiumFilter, startDate, endDate, sortField, sortAsc, webFilter]);
 
     // Initial Fetch & Filter Fetch
     useEffect(() => {

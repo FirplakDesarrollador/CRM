@@ -4,6 +4,7 @@ import { syncEngine } from '@/lib/sync';
 import { db } from '@/lib/db';
 import { useCurrentUser } from '@/lib/hooks/useCurrentUser';
 import { useSyncStore } from '@/lib/stores/useSyncStore';
+import { loadLocalUserDirectory, resolveUserDisplayName } from '@/lib/localUserDirectory';
 
 export type AccountServer = {
     id: string;
@@ -193,11 +194,15 @@ export function useAccountsServer({ pageSize = 20 }: UseAccountsServerProps = {}
 
                 const totalCount = localAccounts.length;
                 const paginatedAccounts = localAccounts.slice(from, to + 1);
+                const userDirectory = await loadLocalUserDirectory({
+                    database: db,
+                    sessionUser: user ? { id: user.id, full_name: user.full_name, email: user.email } : null,
+                });
 
                 const flattenedResults = paginatedAccounts.map(item => ({
                     ...item,
-                    owner_name: 'Usuario Offline',
-                    creator_name: 'Usuario Offline',
+                    owner_name: resolveUserDisplayName(userDirectory, item.owner_user_id, item.created_by) || null,
+                    creator_name: resolveUserDisplayName(userDirectory, item.created_by) || null,
                     contact_count: 0,
                     potencial_venta: (allOpps as any[])
                         .filter(o => 
@@ -386,7 +391,7 @@ export function useAccountsServer({ pageSize = 20 }: UseAccountsServerProps = {}
             setLoading(false);
             useSyncStore.getState().setIsLoadingData(false);
         }
-    }, [currentUserId, pageSize, searchTerm, assignedUserId, isVendedor, userRole, subordinateIds, channelFilter, subclassificationFilter, nivelPremiumFilter, startDate, endDate, sortField, sortAsc, webFilter]);
+    }, [currentUserId, user, pageSize, searchTerm, assignedUserId, isVendedor, userRole, subordinateIds, channelFilter, subclassificationFilter, nivelPremiumFilter, startDate, endDate, sortField, sortAsc, webFilter]);
 
     // Initial Fetch & Filter Fetch
     useEffect(() => {

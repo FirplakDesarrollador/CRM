@@ -156,9 +156,9 @@ export default function AccountActivitiesTab({ accountId }: { accountId: string 
                                                 <span className="truncate">{act.opportunity.nombre}</span>
                                             </div>
                                         )}
-                                        {act.user?.full_name && (
+                                        {act.user && (
                                             <div className="text-[10px] text-slate-400 font-medium ml-auto">
-                                                {act.user.full_name}
+                                                {act.user.full_name?.trim() || "—"}
                                             </div>
                                         )}
                                     </div>

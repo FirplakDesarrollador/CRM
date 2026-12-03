@@ -16,6 +16,7 @@ import { AccountDeleteModal } from "./AccountDeleteModal";
 import { Briefcase } from "lucide-react";
 import { cn } from "@/components/ui/utils";
 import { useCurrentUser } from "@/lib/hooks/useCurrentUser";
+import { loadLocalUserDirectory, resolveUserDisplayName } from "@/lib/localUserDirectory";
 import { AccountAssignedTab } from "./AccountAssignedTab";
 import AccountBranchesTab from "./AccountBranchesTab";
 import AccountActivitiesTab from "./AccountActivitiesTab";
@@ -97,6 +98,7 @@ export function AccountForm({ onSuccess, onCancel, onDelete, account }: AccountF
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [assignedUserName, setAssignedUserName] = useState<string | null>(null);
+    const [assigneeResolved, setAssigneeResolved] = useState(false);
     const [duplicateModalData, setDuplicateModalData] = useState<DuplicateAccountInfo[]>([]);
     const [isDuplicateModalOpen, setIsDuplicateModalOpen] = useState(false);
     const [fallbackSubclassifications, setFallbackSubclassifications] = useState<any[]>([]);
@@ -153,38 +155,59 @@ export function AccountForm({ onSuccess, onCancel, onDelete, account }: AccountF
 
     // Fetch assigned user name if exists
     useEffect(() => {
-        // 1. Try owner_name from server join (new field)
-        if ((account as any)?.owner_name) {
-            setAssignedUserName((account as any).owner_name);
-            return;
+        let active = true;
+        const finish = (name: string | null) => {
+            if (!active) return;
+            setAssignedUserName(name);
+            setAssigneeResolved(true);
+        };
+
+        const providedOwner = typeof (account as any)?.owner_name === 'string' ? (account as any).owner_name.trim() : '';
+        if (providedOwner) {
+            finish(providedOwner);
+            return () => { active = false; };
         }
 
-        // 2. Fallback: creator_name (legacy)
-        if ((account as any)?.creator_name) {
-            setAssignedUserName((account as any).creator_name);
-            return;
+        const providedCreator = typeof (account as any)?.creator_name === 'string' ? (account as any).creator_name.trim() : '';
+        if (providedCreator) {
+            finish(providedCreator);
+            return () => { active = false; };
         }
 
-        // 3. Fetch manually using owner_user_id or created_by
         const ownerId = (account as any)?.owner_user_id || account?.created_by;
+        if (!ownerId) {
+            finish(null);
+            return () => { active = false; };
+        }
 
-        if (ownerId) {
-            supabase
+        setAssigneeResolved(false);
+        (async () => {
+            const directory = await loadLocalUserDirectory({
+                database: db,
+                sessionUser: currentUser
+                    ? { id: currentUser.id, full_name: currentUser.full_name, email: currentUser.email }
+                    : null,
+            });
+            const localName = resolveUserDisplayName(
+                directory,
+                (account as any)?.owner_user_id,
+                account?.created_by
+            );
+            if (localName) {
+                finish(localName);
+                return;
+            }
+
+            const { data } = await supabase
                 .from('CRM_Usuarios')
                 .select('full_name')
                 .eq('id', ownerId)
-                .single()
-                .then(({ data }) => {
-                    if (data?.full_name) {
-                        setAssignedUserName(data.full_name);
-                    } else {
-                        setAssignedUserName(null);
-                    }
-                });
-        } else {
-            setAssignedUserName(null);
-        }
-    }, [account?.created_by, (account as any)?.creator_name, (account as any)?.owner_user_id, (account as any)?.owner_name]);
+                .single();
+            finish(typeof data?.full_name === 'string' ? data.full_name.trim() || null : null);
+        })().catch(() => finish(null));
+
+        return () => { active = false; };
+    }, [account?.created_by, (account as any)?.creator_name, (account as any)?.owner_user_id, (account as any)?.owner_name, currentUser]);
 
     // Fetch potential parents (server-side lite fetch)
     useEffect(() => {
@@ -984,14 +1007,14 @@ export function AccountForm({ onSuccess, onCancel, onDelete, account }: AccountF
                         />
                     </div>
 
-                    {assignedUserName && (
+                    {assigneeResolved && ((account as any)?.owner_user_id || account?.created_by || assignedUserName) && (
                         <div className="mt-4 p-3 bg-slate-50 rounded-lg border border-slate-100 flex items-center gap-3">
                             <div className="p-2 bg-white rounded-full border border-slate-200 shadow-sm text-blue-600">
                                 <User size={16} />
                             </div>
                             <div>
                                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider leading-none">Vendedor Asignado</p>
-                                <p className="text-sm font-bold text-slate-700 mt-1">{assignedUserName}</p>
+                                <p className="text-sm font-bold text-slate-700 mt-1">{assignedUserName?.trim() || "—"}</p>
                             </div>
                         </div>
                     )}

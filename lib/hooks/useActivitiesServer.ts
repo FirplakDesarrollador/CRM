@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { useCurrentUser } from '@/lib/hooks/useCurrentUser';
 import { matchesSearchTokens, getSearchTokens, accentInsensitiveCondition } from '@/lib/utils';
 import { useSyncStore } from '@/lib/stores/useSyncStore';
+import { loadLocalUserDirectory, resolveUserDisplayName } from '@/lib/localUserDirectory';
 
 export type ActivityServer = {
     id: string;
@@ -132,13 +133,17 @@ export function useActivitiesServer({ pageSize = 20, opportunityId, accountId }:
 
                 const totalCount = localActivities.length;
                 const paginatedActivities = localActivities.slice(from, to + 1);
+                const userDirectory = await loadLocalUserDirectory({
+                    database: db,
+                    sessionUser: user ? { id: user.id, full_name: user.full_name, email: user.email } : null,
+                });
 
                 const flattenedResults = paginatedActivities.map(item => {
                     const opp = item.opportunity_id ? oppMap.get(item.opportunity_id) : null;
                     return {
                         ...item,
                         opportunity: opp ? { nombre: opp.nombre } : null,
-                        user: { full_name: 'Usuario Offline' }
+                        user: { full_name: resolveUserDisplayName(userDirectory, item.user_id, item.created_by) }
                     };
                 });
 
@@ -303,7 +308,7 @@ export function useActivitiesServer({ pageSize = 20, opportunityId, accountId }:
             setLoading(false);
             setIsLoadingData(false);
         }
-    }, [currentUserId, seesAllPortfolio, tiendaScoped, pageSize, searchTerm, typeFilter, showCompleted, opportunityId, accountId, page, isAdmin, userRole, subordinateIds]);
+    }, [currentUserId, user, seesAllPortfolio, tiendaScoped, pageSize, searchTerm, typeFilter, showCompleted, opportunityId, accountId, page, isAdmin, userRole, subordinateIds]);
 
     // Initial Fetch & Filter Fetch - Reset on filter change
     useEffect(() => {
