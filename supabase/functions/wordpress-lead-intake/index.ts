@@ -12,6 +12,7 @@ import {
   resolveLeadMinimumAmount,
   shouldApplyLeadMinimum,
 } from "./leadMinimumAmount.ts";
+import { hasUsableLeadCategory, resolveLeadCategory } from "./categoryInference.ts";
 
 // ─── CONFIGURACIÓN Y CONSTANTES ──────────────────────────────────────────────
 const CANAL_ID          = "PROPIO";
@@ -50,6 +51,15 @@ Deno.serve(async (req: Request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
   }
+
+  // Categoría usable se conserva. Vacío, '' o '-' se infieren (URL, nombre, comentarios)
+  // para no crear ni dejar una oportunidad sin categoria_oportunidad.
+  const categoriaAplicada = resolveLeadCategory({
+    categoria: body?.oportunidad?.categoria_oportunidad,
+    url_origen: body?.oportunidad?.url_origen,
+    nombre: body?.oportunidad?.nombre,
+    comentarios: body?.oportunidad?.comentarios,
+  });
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
@@ -179,7 +189,7 @@ Deno.serve(async (req: Request) => {
 
   if (cuentaId) {
     const { data: openOp } = await supabase.from("CRM_Oportunidades")
-      .select("id, nombre, comentarios, owner_user_id, created_at")
+      .select("id, nombre, comentarios, owner_user_id, created_at, categoria_oportunidad")
       .eq("account_id", cuentaId)
       .in("estado_id", [1, 8]) // 1: Abierta, 8: Contacto Inicial
       .eq("is_deleted", false)
@@ -201,7 +211,8 @@ Deno.serve(async (req: Request) => {
     ].filter(Boolean);
 
     const shouldFixPlaceholderName = hasRealPersonName && isPlaceholderLeadName(existingOp.nombre);
-    if (parts.length > 0 || shouldFixPlaceholderName) {
+    const completarCategoria = !hasUsableLeadCategory(existingOp.categoria_oportunidad);
+    if (parts.length > 0 || shouldFixPlaceholderName || completarCategoria) {
       const fechaColombia = new Date().toLocaleString("es-CO", { timeZone: "America/Bogota" });
       const oppPatch: Record<string, string> = {
         updated_at: new Date().toISOString()
@@ -215,6 +226,9 @@ Deno.serve(async (req: Request) => {
       if (shouldFixPlaceholderName) {
         oppPatch.nombre = personName;
       }
+      if (completarCategoria) {
+        oppPatch.categoria_oportunidad = categoriaAplicada;
+      }
       await supabase.from("CRM_Oportunidades").update(oppPatch).eq("id", existingOp.id);
     }
 
@@ -224,7 +238,8 @@ Deno.serve(async (req: Request) => {
       oportunidad_id: existingOp.id,
       asesor_asignado_id: existingOp.owner_user_id,
       confirmacion_db: existingOp.owner_user_id,
-      duplicado_prevenido: true
+      duplicado_prevenido: true,
+      categoria_aplicada: completarCategoria ? categoriaAplicada : existingOp.categoria_oportunidad
     }), { 
       headers: { ...corsHeaders, "Content-Type": "application/json" } 
     });
@@ -233,13 +248,10 @@ Deno.serve(async (req: Request) => {
   // Si no existe oportunidad abierta reciente, crear la oportunidad normalmente
   const oportunidadNombre = resolveLeadOpportunityName(body.oportunidad?.nombre, nombreDeLaCuenta);
 
-  const categoriaOportunidad = Array.isArray(body.oportunidad?.categoria_oportunidad)
-    ? body.oportunidad.categoria_oportunidad.join(", ")
-    : body.oportunidad?.categoria_oportunidad;
-
   // Monto mínimo por categoría (Planner "Funcionalidades CRM B2C_2").
-  // La tabla de montos está en CRM_Configuracion; si no hay monto para la
-  // categoría, el lead entra como siempre (amount = 0 por defecto en la tabla).
+  // Usa la categoría ya resuelta: si WordPress no mandó una válida, el mínimo
+  // sigue aplicando sobre Baños, Cocinas, etc. Sin monto para esa categoría,
+  // el lead entra como siempre (amount = 0 por defecto en la tabla).
   let montoMinimo: number | null = null;
   if (shouldApplyLeadMinimum(body.oportunidad?.amount)) {
     try {
@@ -247,7 +259,7 @@ Deno.serve(async (req: Request) => {
         .select("value")
         .eq("key", LEAD_MIN_AMOUNT_CONFIG_KEY)
         .maybeSingle();
-      montoMinimo = resolveLeadMinimumAmount(categoriaOportunidad, parseLeadMinimumAmountConfig(cfg?.value));
+      montoMinimo = resolveLeadMinimumAmount(categoriaAplicada, parseLeadMinimumAmountConfig(cfg?.value));
     } catch (e) {
       console.warn("[wordpress-lead-intake] No se pudo leer el monto mínimo por categoría:", e);
     }
@@ -257,7 +269,7 @@ Deno.serve(async (req: Request) => {
     account_id: cuentaId,
     owner_user_id: ownerFinal, // <--- Asignado a la oportunidad
     nombre: oportunidadNombre,
-    categoria_oportunidad: categoriaOportunidad,
+    categoria_oportunidad: categoriaAplicada,
     ...(montoMinimo !== null ? { amount: montoMinimo } : {}),
     estado_id: ESTADO_ID,
     origen_oportunidad: body.oportunidad?.origen_oportunidad,
@@ -278,7 +290,8 @@ Deno.serve(async (req: Request) => {
     oportunidad_id: op.id,
     asesor_asignado_id: ownerFinal,
     confirmacion_db: op.owner_user_id,
-    monto_minimo_aplicado: montoMinimo
+    monto_minimo_aplicado: montoMinimo,
+    categoria_aplicada: categoriaAplicada
   }), { 
     headers: { ...corsHeaders, "Content-Type": "application/json" } 
   });

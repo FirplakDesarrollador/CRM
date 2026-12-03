@@ -3,6 +3,13 @@
 > Orden cronológico inverso (lo más reciente arriba). Una entrada por operación
 > de ingest/lint significativa. Formato: fecha — operación — resumen.
 
+## 2026-12-03 - Lead web: categoría obligatoria al entrar desde WordPress (`categoryInference`)
+
+- **Requerimiento:** Ningún lead de la web crea una oportunidad, ni se anexa a una abierta, sin `categoria_oportunidad` válida. WordPress a veces manda vacío, `''` o `-`.
+- **Regla:** Si llega al menos un valor distinto de vacío o `-`, se conserva tal cual. Si no, `resolveLeadCategory` mira en orden la URL (sin Google ni query string), el nombre y los comentarios. Varias coincidencias en la misma fuente se unen en el orden Baños, Cocinas, Zona de Labores, Hidromasajes, Carpintería de obras, Accesorios. Sin coincidencia: `Deseo contactar un asesor`. En un duplicado de 24 h solo se completa la categoría si la abierta está vacía o es `-`. El monto mínimo usa la categoría ya resuelta. La respuesta añade `categoria_aplicada`.
+- **Archivos:** `supabase/functions/wordpress-lead-intake/categoryInference.ts` (nuevo), `index.ts`, `tests/leadCategoryInference.test.ts`.
+- **Páginas afectadas:** `wiki/pages/integraciones.md`, `wiki/pages/oportunidades.md`, `wiki/LOG.md`.
+
 ## 2026-12-02 - Oportunidades: número de actividades en la columna «Actividad» (`useOpportunitiesServer`, `opportunityActivities`)
 
 - **Requerimiento:** Ver cuántas actividades tiene cada oportunidad en la lista.

@@ -4,6 +4,7 @@ La memoria historica detallada continua en `bugs-knowhow.md`. Esta vista conecta
 
 | Familia | Evidencia historica | Flujo | Control actual | Estado |
 |---|---|---:|---|---|
+| Lead web sin categoría cuando WordPress manda vacío, `''` o `-` | `docs/failures/2026-12-03-INC-2026-023.md`; `supabase/functions/wordpress-lead-intake/categoryInference.ts`; `tests/leadCategoryInference.test.ts` | R7 | `product-tests` | VERIFIED enfocado: 54/54 con las pruebas de lead relacionadas; falta redespliegue de la Edge Function |
 | Datos cruzados entre sesiones, guardado local sin outbox, perdida/duplicacion de mutaciones y dead letters | `bugs-knowhow.md`; `lib/local-database.test.ts`; `lib/sync-runtime.test.ts`; `lib/sync-engine.test.ts` | R2 | `product-tests`, `type-ratchet` | VERIFIED enfocado: 16/16; `product-tests` incluye archivos nuevos no ignorados |
 | Pedidos sin cantidades/campos SAP o identidad incorrecta | `bugs-knowhow.md`; `lib/pedidoFormalization.ts`; `pruebas unitarias/pedidoFormalization.test.ts` | R4 | `product-tests` | INFERRED; formalizacion tiene casos, persistencia completa no |
 | RLS o RPC de sync con privilegios excesivos | `supabase/migrations/20260821230051_harden_sync_engine.sql` | R1, R2 | `migration-static`; `database-replay` | Estatico parcial; contrato real NOT_CONFIGURED |

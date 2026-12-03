@@ -34,6 +34,7 @@ Edge Function `wordpress-lead-intake`: recibe leads del formulario web de firpla
 - Asigna el lead al usuario activo de `CRM_Usuarios` cuyo correo coincide con el asesor que reporta WordPress (`ownerResolution.ts`; alias `comercialcali@firplak.com` → Hernando Tovar; única reasignación `comercial2@` → Stiven Rua),
   con propietario fallback del canal Propio.
 - **Deduplicación Inteligente de Leads:** Si la cuenta ya cuenta con una oportunidad activa/abierta (estados `Abierta` o `Contacto Inicial`) creada en las últimas 24 horas, la Edge Function no genera una oportunidad repetida; en su lugar, anexa los nuevos datos de navegación, origen o formulario en el campo `comentarios` de la oportunidad abierta y actualiza `updated_at`.
+- **Categoría siempre presente:** Si `categoria_oportunidad` trae al menos un valor distinto de vacío o `-`, se guarda tal cual. Si viene vacía, `''`, `-` o no viene, `categoryInference.ts` (`resolveLeadCategory`) la infiere en este orden: `url_origen` (sin dominio de Google ni query string), nombre de la oportunidad y comentarios. Si nada coincide, queda `Deseo contactar un asesor`. En un duplicado solo completa la categoría cuando la oportunidad abierta también está vacía o es `-`; no pisa una categoría válida. La respuesta incluye `categoria_aplicada`. El monto mínimo usa esa misma categoría resuelta.
 - Si no existe oportunidad abierta reciente, crea la oportunidad en el canal `PROPIO` con estado inicial "Contacto Inicial" (id 8).
   Ver [[canales-de-venta]] y [[oportunidades]].
 

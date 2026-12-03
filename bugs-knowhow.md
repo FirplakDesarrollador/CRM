@@ -2045,6 +2045,31 @@ Tags:
 
 ---
 
+## [Bug ID: 20261203-01]
+
+Context:
+Ingreso de leads desde la web Firplak (`supabase/functions/wordpress-lead-intake/index.ts`, `categoryInference.ts`). WordPress a veces envía `categoria_oportunidad` vacía, `''` o `-`.
+
+Problem:
+La Edge Function copiaba ese valor y creaba la oportunidad sin categoría de interés. El monto mínimo por categoría tampoco podía aplicarse, y un recontacto dentro de 24 horas no completaba la categoría si la oportunidad abierta tampoco la tenía.
+
+Root Cause:
+`categoria_oportunidad` se asignaba con el body tal cual (`join` si venía en array) y no había inferencia desde `url_origen`, nombre o comentarios.
+
+Fix Applied:
+1. `resolveLeadCategory` conserva una categoría usable y, si no hay, infiere en ese orden. Sin coincidencia usa `Deseo contactar un asesor`.
+2. La creación y el monto mínimo usan esa categoría. En el duplicado solo se escribe si la oportunidad abierta está vacía, en blanco o es `-`.
+3. Pruebas permanentes en `tests/leadCategoryInference.test.ts`.
+4. Registro `INC-2026-023` (R7).
+
+Prevention Rule:
+**No persistir una oportunidad web sin categoría**: vacío, espacios y `-` no son categoría. Inferir por URL, nombre y comentarios, y no pisar una categoría que ya sea válida.
+
+Tags:
+[wordpress] [lead-intake] [categoria] [oportunidades] [r7]
+
+---
+
 ## [Bug ID: 20261103-01]
 
 Context:
