@@ -80,6 +80,10 @@ export function Page4Eventos() {
     const { opportunities } = useLiveOpportunities();
     const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
     const [detailView, setDetailView] = useState<{ asesorId: string; kind: DetailKind } | null>(null);
+    // La tabla/gráfica "por asesor" agrupa por Responsable salvo que se esté
+    // usando el filtro Asignado a, en cuyo caso agrupa por esa persona —
+    // así la fila que ves corresponde a lo que realmente filtraste.
+    const groupByAsignado = filters.asignadoIds.length > 0;
 
     const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) => {
         setFilters(prev => ({ ...prev, [key]: value }));
@@ -110,11 +114,6 @@ export function Page4Eventos() {
             faseIds: [],
         }));
     };
-
-    const asesorOptions: Option[] = useMemo(
-        () => users.map(u => ({ value: u.id, label: u.full_name?.trim() || u.email })),
-        [users]
-    );
 
     const clasificacionOptions: Option[] = useMemo(
         () =>
@@ -236,27 +235,20 @@ export function Page4Eventos() {
         label: String(i + 1),
     }));
 
-    // Actividades (Eventos + Tareas) matching Canal, Tipo Canal (Canal Propio
-    // only), SubClasificación, Clasificación, Año/Mes/Día and the Asesor
-    // filter/cross-filter.
-    const eventos = useMemo(() => {
-        const yearNum = filters.year ? Number(filters.year) : null;
-        const monthNum = filters.month !== "" ? Number(filters.month) : null;
-        const dayNum = filters.day ? Number(filters.day) : null;
-        const weekNum = filters.week ? Number(filters.week) : null;
-        const desdeDate = filters.desde ? new Date(`${filters.desde}T00:00:00`) : null;
-        const hastaDate = filters.hasta ? new Date(`${filters.hasta}T23:59:59.999`) : null;
+    // Actividades que cumplen Canal/Tipo Canal/SubClasificación/Zona/Fase/
+    // Clasificación, SIN aplicar todavía Responsable, Asignado a ni el rango
+    // de fechas. Se usa dos veces: para construir `eventos` (agregándole esos
+    // tres filtros) y para calcular qué asesores mostrar en los desplegables
+    // de Responsable/Asignado a una vez el canal (u otro filtro estructural)
+    // los acota — ver asesorOptions/asignadoOptions más abajo.
+    const structurallyScopedActivities = useMemo(() => {
         const tipoSet = isCanalPropio && filters.tiposCanal.length > 0 ? new Set(filters.tiposCanal) : null;
-        const asesorSet = filters.asesorIds.length > 0 ? new Set(filters.asesorIds) : null;
-        const asignadoSet = filters.asignadoIds.length > 0 ? new Set(filters.asignadoIds) : null;
         const clasifSet = filters.clasificacionIds.length > 0 ? new Set(filters.clasificacionIds.map(Number)) : null;
         const subclasId = filters.subclasificacionId ? Number(filters.subclasificacionId) : null;
         const faseIdSet = filters.faseIds.length > 0 ? new Set(expandSelectedPhaseIds(filters.faseIds, phases)) : null;
         return (activities || []).filter(a => {
             if (a.is_deleted) return false;
             const assignedId = resolveAssignedAdvisor(a);
-            if (asesorSet && (!assignedId || !asesorSet.has(assignedId))) return false;
-            if (asignadoSet && (!a.user_id || !asignadoSet.has(a.user_id))) return false;
             if (clasifSet && (a.clasificacion_id == null || !clasifSet.has(a.clasificacion_id))) return false;
             if (faseIdSet) {
                 const faseId = a.opportunity_id ? oppFaseMap.get(a.opportunity_id) : undefined;
@@ -270,6 +262,25 @@ export function Page4Eventos() {
                 const tipo = assignedId ? tipoByVendedor.get(assignedId) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
             }
+            return true;
+        });
+    }, [activities, filters.canalId, filters.tiposCanal, filters.clasificacionIds, filters.subclasificacionId, filters.faseIds, filters.zonaId, isCanalPropio, resolveAccount, resolveAssignedAdvisor, oppFaseMap, tipoByVendedor, phases, userZonaMap]);
+
+    // Actividades (Eventos + Tareas) agregándole Responsable, Asignado a y el
+    // rango de fechas al alcance estructural de arriba.
+    const eventos = useMemo(() => {
+        const yearNum = filters.year ? Number(filters.year) : null;
+        const monthNum = filters.month !== "" ? Number(filters.month) : null;
+        const dayNum = filters.day ? Number(filters.day) : null;
+        const weekNum = filters.week ? Number(filters.week) : null;
+        const desdeDate = filters.desde ? new Date(`${filters.desde}T00:00:00`) : null;
+        const hastaDate = filters.hasta ? new Date(`${filters.hasta}T23:59:59.999`) : null;
+        const asesorSet = filters.asesorIds.length > 0 ? new Set(filters.asesorIds) : null;
+        const asignadoSet = filters.asignadoIds.length > 0 ? new Set(filters.asignadoIds) : null;
+        return structurallyScopedActivities.filter(a => {
+            const assignedId = resolveAssignedAdvisor(a);
+            if (asesorSet && (!assignedId || !asesorSet.has(assignedId))) return false;
+            if (asignadoSet && (!a.user_id || !asignadoSet.has(a.user_id))) return false;
             if (yearNum != null || monthNum != null || dayNum != null || weekNum != null || desdeDate || hastaDate) {
                 if (!a.fecha_inicio) return false;
                 const d = new Date(a.fecha_inicio);
@@ -282,7 +293,7 @@ export function Page4Eventos() {
             }
             return true;
         });
-    }, [activities, filters, isCanalPropio, resolveAccount, resolveAssignedAdvisor, oppFaseMap, tipoByVendedor, phases, userZonaMap]);
+    }, [structurallyScopedActivities, filters.asesorIds, filters.asignadoIds, filters.year, filters.month, filters.day, filters.week, filters.desde, filters.hasta, resolveAssignedAdvisor]);
 
     const completados = useMemo(() => eventos.filter(a => a.is_completed), [eventos]);
 
@@ -301,7 +312,7 @@ export function Page4Eventos() {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         return eventos
-            .filter(a => resolveAssignedAdvisor(a) === detailView.asesorId)
+            .filter(a => (groupByAsignado ? a.user_id : resolveAssignedAdvisor(a)) === detailView.asesorId)
             .filter(a => {
                 if (detailView.kind === "completados") return a.is_completed;
                 if (detailView.kind === "programados") return !a.is_completed;
@@ -323,7 +334,7 @@ export function Page4Eventos() {
                 };
             })
             .sort((a, b) => (b.diasAtraso ?? 0) - (a.diasAtraso ?? 0));
-    }, [eventos, detailView, clasificacionMap, resolveAccount, resolveAssignedAdvisor]);
+    }, [eventos, detailView, clasificacionMap, resolveAccount, resolveAssignedAdvisor, groupByAsignado]);
 
     const detailAsesorName = detailView ? userNameMap.get(detailView.asesorId) || "Sin asesor" : null;
 
@@ -332,16 +343,15 @@ export function Page4Eventos() {
     // que pendingTotal en lib/opportunityActivities.ts.
     const pendientes = useMemo(() => eventos.filter(a => !a.is_completed), [eventos]);
 
-    // Oportunidades en el mismo alcance de Canal/Tipo Canal/SubClasificación/
-    // Asesor, pero sin el filtro de fecha de las actividades — "sin actividad"
-    // es un hecho de la oportunidad, no algo acotado a un rango de tiempo.
-    const scopedOpportunitiesForActivity = useMemo(() => {
+    // Oportunidades en el mismo alcance estructural de Canal/Tipo Canal/
+    // SubClasificación/Zona, sin aplicar aún Responsable — reusado tanto para
+    // "sin actividad" como para calcular qué Responsables mostrar en el
+    // desplegable (ver asesorOptions más abajo).
+    const structurallyScopedOpportunities = useMemo(() => {
         const tipoSet = isCanalPropio && filters.tiposCanal.length > 0 ? new Set(filters.tiposCanal) : null;
-        const asesorSet = filters.asesorIds.length > 0 ? new Set(filters.asesorIds) : null;
         const subclasId = filters.subclasificacionId ? Number(filters.subclasificacionId) : null;
         return (opportunities || []).filter(o => {
             if (o.is_deleted) return false;
-            if (asesorSet && (!o.owner_user_id || !asesorSet.has(o.owner_user_id))) return false;
             const acc = o.account_id ? accountsMap.get(o.account_id) : undefined;
             if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
             if (subclasId && acc?.subclasificacion_id !== subclasId) return false;
@@ -352,7 +362,75 @@ export function Page4Eventos() {
             }
             return true;
         });
-    }, [opportunities, filters.canalId, filters.subclasificacionId, filters.zonaId, filters.asesorIds, filters.tiposCanal, isCanalPropio, accountsMap, tipoByVendedor, userZonaMap]);
+    }, [opportunities, filters.canalId, filters.subclasificacionId, filters.zonaId, filters.tiposCanal, isCanalPropio, accountsMap, tipoByVendedor, userZonaMap]);
+
+    // Oportunidades en el mismo alcance de Canal/Tipo Canal/SubClasificación/
+    // Asesor, pero sin el filtro de fecha de las actividades — "sin actividad"
+    // es un hecho de la oportunidad, no algo acotado a un rango de tiempo.
+    const scopedOpportunitiesForActivity = useMemo(() => {
+        const asesorSet = filters.asesorIds.length > 0 ? new Set(filters.asesorIds) : null;
+        return structurallyScopedOpportunities.filter(o => !asesorSet || (o.owner_user_id != null && asesorSet.has(o.owner_user_id)));
+    }, [structurallyScopedOpportunities, filters.asesorIds]);
+
+    // Responsable y Asignado a solo deben listar asesores que realmente
+    // tengan algo en el alcance estructural actual (Canal/Tipo Canal/
+    // SubClasificación/Zona/Fase/Clasificación) — no se usa CRM_Usuarios.canales
+    // porque ese dato puede estar incompleto y ocultaría a alguien que sí
+    // tiene oportunidades/eventos ahí. Sin ningún filtro estructural activo,
+    // se listan todos los asesores como antes.
+    const hasStructuralFilter = Boolean(
+        filters.canalId || filters.tiposCanal.length > 0 || filters.subclasificacionId ||
+        filters.zonaId || filters.faseIds.length > 0 || filters.clasificacionIds.length > 0
+    );
+
+    const responsableIdsInScope = useMemo(() => {
+        const ids = new Set<string>();
+        structurallyScopedActivities.forEach(a => {
+            const id = resolveAssignedAdvisor(a);
+            if (id) ids.add(id);
+        });
+        structurallyScopedOpportunities.forEach(o => {
+            if (o.owner_user_id) ids.add(o.owner_user_id);
+        });
+        return ids;
+    }, [structurallyScopedActivities, structurallyScopedOpportunities, resolveAssignedAdvisor]);
+
+    const asignadoIdsInScope = useMemo(() => {
+        const ids = new Set<string>();
+        structurallyScopedActivities.forEach(a => {
+            if (a.user_id) ids.add(a.user_id);
+        });
+        return ids;
+    }, [structurallyScopedActivities]);
+
+    const asesorOptions: Option[] = useMemo(
+        () =>
+            users
+                .filter(u => !hasStructuralFilter || responsableIdsInScope.has(u.id))
+                .map(u => ({ value: u.id, label: u.full_name?.trim() || u.email })),
+        [users, hasStructuralFilter, responsableIdsInScope]
+    );
+
+    const asignadoOptions: Option[] = useMemo(
+        () =>
+            users
+                .filter(u => !hasStructuralFilter || asignadoIdsInScope.has(u.id))
+                .map(u => ({ value: u.id, label: u.full_name?.trim() || u.email })),
+        [users, hasStructuralFilter, asignadoIdsInScope]
+    );
+
+    // Si un filtro estructural acota las opciones y una selección previa de
+    // Responsable/Asignado a queda fuera, no se borra (si el usuario vuelve a
+    // ampliar el alcance, su selección reaparece) — simplemente no se le
+    // muestra como chip mientras tanto, en vez de mostrar un UUID suelto.
+    const visibleAsesorIds = useMemo(
+        () => filters.asesorIds.filter(id => asesorOptions.some(o => o.value === id)),
+        [filters.asesorIds, asesorOptions]
+    );
+    const visibleAsignadoIds = useMemo(
+        () => filters.asignadoIds.filter(id => asignadoOptions.some(o => o.value === id)),
+        [filters.asignadoIds, asignadoOptions]
+    );
 
     // Mismo criterio que computeOpportunityActivitySummary (lib/opportunityActivities.ts):
     // una oportunidad "tiene actividad" si existe al menos una actividad no
@@ -389,14 +467,22 @@ export function Page4Eventos() {
             .sort((a, b) => a.cuenta.localeCompare(b.cuenta));
     }, [scopedOpportunitiesForActivity, activityCountByOpportunity, detailView, accountsMap]);
 
-    const toggleAsesorFilter = (asesorId: string) => {
+    // Cross-filtra sobre la dimensión que esté activa en la tabla: Asignado a
+    // si ya se está usando ese filtro, Responsable en cualquier otro caso.
+    const toggleAdvisorFilter = (id: string) => {
         setFilters(prev => {
-            const isOnlySelected = prev.asesorIds.length === 1 && prev.asesorIds[0] === asesorId;
-            return { ...prev, asesorIds: isOnlySelected ? [] : [asesorId] };
+            if (groupByAsignado) {
+                const isOnlySelected = prev.asignadoIds.length === 1 && prev.asignadoIds[0] === id;
+                return { ...prev, asignadoIds: isOnlySelected ? [] : [id] };
+            }
+            const isOnlySelected = prev.asesorIds.length === 1 && prev.asesorIds[0] === id;
+            return { ...prev, asesorIds: isOnlySelected ? [] : [id] };
         });
     };
 
-    // --- Table: Asesor | Completadas | Pendientes | Atrasadas ----------------
+    // --- Table: Responsable/Asignado a | Completadas | Pendientes | Atrasadas
+    // Agrupa por Responsable salvo que el filtro Asignado a esté activo (ver
+    // groupByAsignado) — así la fila que ves corresponde a lo que filtraste.
     const advisorRows = useMemo(() => {
         const map = new Map<string, { asesor: string; programados: number; completados: number; atrasados: number; sinActividad: number }>();
         const getOrCreate = (id: string) => {
@@ -408,9 +494,9 @@ export function Page4Eventos() {
             return entry;
         };
         eventos.forEach(a => {
-            const assignedId = resolveAssignedAdvisor(a);
-            if (!assignedId) return;
-            const entry = getOrCreate(assignedId);
+            const groupId = groupByAsignado ? a.user_id : resolveAssignedAdvisor(a);
+            if (!groupId) return;
+            const entry = getOrCreate(groupId);
             if (a.is_completed) {
                 entry.completados += 1;
             } else {
@@ -418,14 +504,17 @@ export function Page4Eventos() {
                 if (isOverdueEvent(a)) entry.atrasados += 1;
             }
         });
-        // Oportunidades sin actividad, agrupadas por el asesor dueño de la
-        // oportunidad (no necesariamente el mismo que registra la actividad).
-        scopedOpportunitiesForActivity.forEach(o => {
-            if (!o.owner_user_id || activityCountByOpportunity.has(o.id)) return;
-            getOrCreate(o.owner_user_id).sinActividad += 1;
-        });
+        // "Sin actividad" es un hecho del Responsable (dueño de la
+        // oportunidad): no tiene sentido atribuirlo a un Asignado a, porque
+        // sin actividad no hay a quién se le haya encargado nada.
+        if (!groupByAsignado) {
+            scopedOpportunitiesForActivity.forEach(o => {
+                if (!o.owner_user_id || activityCountByOpportunity.has(o.id)) return;
+                getOrCreate(o.owner_user_id).sinActividad += 1;
+            });
+        }
         return Array.from(map.entries()).map(([id, v]) => ({ id, ...v }));
-    }, [eventos, userNameMap, scopedOpportunitiesForActivity, activityCountByOpportunity, resolveAssignedAdvisor]);
+    }, [eventos, userNameMap, scopedOpportunitiesForActivity, activityCountByOpportunity, resolveAssignedAdvisor, groupByAsignado]);
 
     const advisorRowsAlpha = useMemo(
         () => [...advisorRows].sort((a, b) => a.asesor.localeCompare(b.asesor)),
@@ -518,7 +607,7 @@ export function Page4Eventos() {
 
     const handleAdvisorBarClick = (params: EChartsCallbackParams) => {
         const id = params?.data?.id;
-        if (id != null) toggleAsesorFilter(String(id));
+        if (id != null) toggleAdvisorFilter(String(id));
     };
 
     // --- Bar chart: eventos completados y programados por semana -------------
@@ -648,11 +737,11 @@ export function Page4Eventos() {
                     </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1" title="Dueño de la oportunidad o cuenta">Responsable</label>
-                        <MultiSelect options={asesorOptions} selected={filters.asesorIds} onChange={v => setFilter("asesorIds", v)} placeholder="Todos" />
+                        <MultiSelect options={asesorOptions} selected={visibleAsesorIds} onChange={v => setFilter("asesorIds", v)} placeholder="Todos" />
                     </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1" title="A quién se le encargó el evento/tarea">Asignado a</label>
-                        <MultiSelect options={asesorOptions} selected={filters.asignadoIds} onChange={v => setFilter("asignadoIds", v)} placeholder="Todos" />
+                        <MultiSelect options={asignadoOptions} selected={visibleAsignadoIds} onChange={v => setFilter("asignadoIds", v)} placeholder="Todos" />
                     </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Año</label>
@@ -764,12 +853,15 @@ export function Page4Eventos() {
                             Exportar resumen
                         </button>
                     </div>
-                    <p className="text-[11px] text-slate-400 mb-2">Clic en un número para ver el detalle de esos eventos.</p>
+                    <p className="text-[11px] text-slate-400 mb-2">
+                        Clic en un número para ver el detalle de esos eventos. Agrupado por {groupByAsignado ? "Asignado a" : "Responsable"}
+                        {groupByAsignado && " — \"Sin actividad\" no aplica en esta vista (es un dato del Responsable)"}.
+                    </p>
                     <div className="max-h-[340px] overflow-y-auto border border-slate-100 rounded-xl">
                         <table className="w-full text-sm">
                             <thead className="sticky top-0 bg-slate-50 z-10">
                                 <tr className="text-left text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                                    <th className="px-3 py-2">Asesor</th>
+                                    <th className="px-3 py-2">{groupByAsignado ? "Asignado a" : "Responsable"}</th>
                                     <th className="px-3 py-2 text-right">Completados</th>
                                     <th className="px-3 py-2 text-right">Programados</th>
                                     <th className="px-3 py-2 text-right">Atrasados</th>
@@ -780,8 +872,8 @@ export function Page4Eventos() {
                                 {advisorRowsAlpha.map(row => (
                                     <tr
                                         key={row.id}
-                                        onClick={() => toggleAsesorFilter(row.id)}
-                                        className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${filters.asesorIds.includes(row.id) ? "bg-blue-50/60" : ""}`}
+                                        onClick={() => toggleAdvisorFilter(row.id)}
+                                        className={`cursor-pointer hover:bg-slate-50/60 transition-colors ${(groupByAsignado ? filters.asignadoIds : filters.asesorIds).includes(row.id) ? "bg-blue-50/60" : ""}`}
                                     >
                                         <td className="px-3 py-2 text-blue-700 font-medium">{row.asesor}</td>
                                         <td
@@ -818,15 +910,15 @@ export function Page4Eventos() {
                                             {row.atrasados}
                                         </td>
                                         <td
-                                            className={`px-3 py-2 text-right tabular-nums ${row.sinActividad > 0 ? "text-amber-600 font-semibold underline decoration-dotted cursor-pointer hover:text-amber-800" : "text-slate-400"}`}
+                                            className={`px-3 py-2 text-right tabular-nums ${groupByAsignado ? "text-slate-300" : row.sinActividad > 0 ? "text-amber-600 font-semibold underline decoration-dotted cursor-pointer hover:text-amber-800" : "text-slate-400"}`}
                                             onClick={e => {
-                                                if (row.sinActividad === 0) return;
+                                                if (groupByAsignado || row.sinActividad === 0) return;
                                                 e.stopPropagation();
                                                 setDetailView({ asesorId: row.id, kind: "sinActividad" });
                                             }}
-                                            title={row.sinActividad > 0 ? "Ver oportunidades sin actividad" : undefined}
+                                            title={groupByAsignado ? "No aplica agrupado por Asignado a" : row.sinActividad > 0 ? "Ver oportunidades sin actividad" : undefined}
                                         >
-                                            {row.sinActividad}
+                                            {groupByAsignado ? "—" : row.sinActividad}
                                         </td>
                                     </tr>
                                 ))}
@@ -857,7 +949,7 @@ export function Page4Eventos() {
                         <BarChart3 className="w-4 h-4 text-[#254153]" />
                         <h3 className="font-bold text-slate-800 text-sm">Eventos Programados por Asesor</h3>
                     </div>
-                    <p className="text-[11px] text-slate-400 mb-2">Clic en una barra (o en la tabla) para filtrar por ese asesor.</p>
+                    <p className="text-[11px] text-slate-400 mb-2">Clic en una barra (o en la tabla) para filtrar por esa persona.</p>
                     <div className="flex-1 min-h-[300px]">
                         {advisorRows.length === 0 ? (
                             <div className="h-full flex items-center justify-center text-sm text-slate-400">Sin datos para estos filtros.</div>
