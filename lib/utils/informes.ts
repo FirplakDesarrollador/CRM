@@ -610,6 +610,8 @@ export function mapOpportunityReportRow(
     asignado_actividad: lookupReportUserName(lookups.userMap, activityInfo.asignado_user_id),
     // Fecha estimada de cierre (columna date fecha_cierre_estimada), mismo formato DD/MM/AAAA del listado.
     fecha_estimada: formatDateOnlyDMY(item.fecha_cierre_estimada) || '-',
+    // Lo calcula attachPrimerContactoMinutes antes de aplanar. 0 es un valor válido.
+    min_primer_contacto: item.min_primer_contacto ?? '-',
     // Fecha real de cierre: solo para Cerrada Ganada / Cerrada Perdida
     fecha_cierre: resolveOpportunityCloseDate(item) || '-'
   };

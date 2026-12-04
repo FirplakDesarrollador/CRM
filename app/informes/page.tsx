@@ -6,12 +6,12 @@ import { useCurrentUser } from '@/lib/hooks/useCurrentUser';
 import { useUsers } from '@/lib/hooks/useUsers';
 import { supabase } from '@/lib/supabase';
 import { downloadExcel, downloadCSV, downloadSopExcel, ExportColumn, SopRow, mapOpportunityReportRow, mapActivityReportRow, fetchAllInChunks, resolveExportScope, buildUserNameMap, collectActivityAssigneeIds, hydrateUserNameMap } from '@/lib/utils/informes';
+import { attachPrimerContactoMinutes, fetchPhaseChangeHistory } from '@/lib/primerContactoMinutes';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { FileSpreadsheet, Loader2, Download, TableProperties, Users, Briefcase, Building2, Calendar as CalendarIcon, Filter, RotateCcw, DollarSign, MapPin, Tag } from 'lucide-react';
 import { cn } from '@/components/ui/utils';
 import { MiInformeCard } from '@/components/informes/MiInformeCard';
-import { userHasB2CAccess } from '@/lib/b2c';
 import { toBogotaEndOfDayISO, toBogotaStartOfDayISO } from '@/lib/dateFilterHelpers';
 
 // Constantes para filtros
@@ -39,8 +39,6 @@ const SELECT_TRIGGER_CLASS = "w-full px-3 py-2.5 bg-slate-50 border border-slate
 
 export default function InformesPage() {
     const { role, user, isLoading: isLoadingUser } = useCurrentUser();
-    // Columnas pedidas por B2C (Canal Propio): solo PROPIO y ADMIN las ven.
-    const canSeeB2CReportColumns = userHasB2CAccess(user);
     const isAdmin = role === 'ADMIN';
     const { users } = useUsers();
 
@@ -745,9 +743,8 @@ export default function InformesPage() {
                     { header: 'MONEDA', key: 'currency_id', width: 10 },
                     { header: 'PROBABILIDAD (%)', key: 'probabilidad', width: 15 },
                     { header: 'FECHA ESTIMADA', key: 'fecha_estimada', width: 18 },
-                    // Fecha real de cierre (Cerrada Ganada / Cerrada Perdida) — B2C y admins
-                    ...(canSeeB2CReportColumns ? [{ header: 'FECHA DE CIERRE', key: 'fecha_cierre', width: 18 }] : []),
-                    { header: 'FECHA ENTREGA', key: 'fecha_entrega', width: 18 },
+                    // Minutos hábiles hasta Primer contacto o una fase posterior. "-" si el historial no tiene esa llegada.
+                    { header: 'MIN. A PRIMER CONTACTO', key: 'min_primer_contacto', width: 24 },
                     { header: 'FECHA ACTIVIDAD', key: 'fecha_actividad', width: 20 },
                     { header: 'ESTADO ACTIVIDAD', key: 'estado_actividad', width: 18 },
                     { header: 'ASIGNADO ACTIVIDAD', key: 'asignado_actividad', width: 25 },
@@ -1017,6 +1014,7 @@ export default function InformesPage() {
                 return;
             }
 
+            let exportRows = data;
             if (selectedEntidad === 'oportunidades') {
                 // Los asignados pueden ser otros asesores, no solo el usuario de la sesión.
                 // Se piden en lotes por id; el mapa ya trae el catálogo paginado.
@@ -1028,9 +1026,30 @@ export default function InformesPage() {
                     if (error) throw error;
                     return rows || [];
                 });
+
+                const phases = await fetchAllInChunks(
+                    supabase.from('CRM_FasesOportunidad').select('id, nombre, orden, canal_id').order('id', { ascending: true })
+                );
+                const history = await fetchPhaseChangeHistory(
+                    data.map((row: { id?: string }) => String(row.id || '')),
+                    async (ids, from, to) => {
+                        const { data: rows, error } = await supabase
+                            .from('CRM_HistorialModificaciones')
+                            .select('id, entity_id, old_value, new_value, changed_at')
+                            .eq('entity_type', 'OPORTUNIDAD')
+                            .eq('field_name', 'fase_id')
+                            .in('entity_id', ids)
+                            .order('changed_at', { ascending: true })
+                            .order('id', { ascending: true })
+                            .range(from, to);
+                        if (error) throw error;
+                        return rows || [];
+                    }
+                );
+                exportRows = attachPrimerContactoMinutes(data, history, phases);
             }
 
-            const flattenedData = data.map(flattenFn);
+            const flattenedData = exportRows.map(flattenFn);
 
             if (columns.length === 0) {
                 const headerKeys = Object.keys(flattenedData[0]);

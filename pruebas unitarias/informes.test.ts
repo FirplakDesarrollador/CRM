@@ -341,6 +341,10 @@ describe('Lookup de asignados para el informe de oportunidades', () => {
         expect(src).toMatch(/fetchAllInChunks\(\s*supabase\.from\('CRM_Usuarios'\)/);
         expect(src).toMatch(/hydrateUserNameMap\(/);
         expect(src).toMatch(/collectActivityAssigneeIds\(/);
+        expect(src).toMatch(/header: 'MIN\. A PRIMER CONTACTO'/);
+        expect(src).not.toMatch(/header: 'FECHA DE CIERRE'/);
+        expect(src).not.toMatch(/header: 'FECHA ENTREGA'/);
+        expect(src).toMatch(/CRM_HistorialModificaciones/);
     });
 });
 

@@ -29,9 +29,10 @@ describe('Opportunity Fecha de Entrega Field Contract', () => {
         expect(migrationSource).toMatch(/ADD COLUMN IF NOT EXISTS fecha_entrega DATE/i);
     });
 
-    it('Opportunity export in informes includes FECHA ENTREGA column', () => {
+    it('Opportunity export in informes no longer includes the FECHA ENTREGA column', () => {
         const informesSource = readFileSync(path.join(root, 'app', 'informes', 'page.tsx'), 'utf8');
-        expect(informesSource).toMatch(/key:\s*'fecha_entrega'/);
+        expect(informesSource).not.toMatch(/header:\s*'FECHA ENTREGA'/);
+        expect(informesSource).toMatch(/fecha_entrega/);
     });
 
     it('CreateOpportunityWizard supports fecha_entrega field', () => {

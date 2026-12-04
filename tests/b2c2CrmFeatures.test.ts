@@ -55,10 +55,9 @@ describe('1. Fecha de cierre (CP / CG) en el reporte', () => {
         expect(mapOpportunityReportRow({ fase: { nombre: 'Visita' } }, lookups).fecha_cierre).toBe('-');
     });
 
-    it('la columna está en Informes > Oportunidades solo para B2C', () => {
+    it('el informe de oportunidades ya no exporta FECHA DE CIERRE', () => {
         const src = read('app', 'informes', 'page.tsx');
-        expect(src).toMatch(/canSeeB2CReportColumns \? \[\{ header: 'FECHA DE CIERRE', key: 'fecha_cierre'/);
-        expect(src).toMatch(/userHasB2CAccess\(user\)/);
+        expect(src).not.toMatch(/header:\s*'FECHA DE CIERRE'/);
     });
 
     it('toBogotaDateString formatea YYYY-MM-DD', () => {
