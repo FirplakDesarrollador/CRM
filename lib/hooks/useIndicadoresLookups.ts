@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type {
-    LocalPhase,
+    LocalFase,
     LocalSubclasificacion,
-    LocalSegment,
+    LocalSegmento,
     LocalActivityClassification,
 } from "@/lib/db";
 import { supabase } from "@/lib/supabase";
@@ -29,9 +29,9 @@ export interface IndicadoresAccountInfo {
  * embedded Power BI iframe.
  */
 export function useIndicadoresLookups() {
-    const [phases, setPhases] = useState<LocalPhase[]>([]);
+    const [phases, setPhases] = useState<LocalFase[]>([]);
     const [subclasificaciones, setSubclasificaciones] = useState<LocalSubclasificacion[]>([]);
-    const [segments, setSegments] = useState<LocalSegment[]>([]);
+    const [segments, setSegments] = useState<LocalSegmento[]>([]);
     const [accounts, setAccounts] = useState<Array<{ id: string } & IndicadoresAccountInfo>>([]);
     const [activityClassifications, setActivityClassifications] = useState<LocalActivityClassification[]>([]);
     const { users, isLoading: isLoadingUsers } = useUsers();
@@ -52,9 +52,9 @@ export function useIndicadoresLookups() {
         ]).then(([channelsRes, phasesRes, subclasRes, segmentsRes, actClassRes, accountsRes]) => {
             if (!active) return;
             if (channelsRes.data) setChannels(channelsRes.data as IndicadoresChannel[]);
-            if (phasesRes.data) setPhases(phasesRes.data as LocalPhase[]);
+            if (phasesRes.data) setPhases(phasesRes.data as LocalFase[]);
             if (subclasRes.data) setSubclasificaciones(subclasRes.data as LocalSubclasificacion[]);
-            if (segmentsRes.data) setSegments(segmentsRes.data as LocalSegment[]);
+            if (segmentsRes.data) setSegments(segmentsRes.data as LocalSegmento[]);
             if (actClassRes.data) setActivityClassifications(actClassRes.data as LocalActivityClassification[]);
             if (accountsRes.data) setAccounts(accountsRes.data as Array<{ id: string } & IndicadoresAccountInfo>);
         });

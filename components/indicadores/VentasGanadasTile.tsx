@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import { useOpportunities } from "@/lib/hooks/useOpportunities";
-import type { LocalPhase } from "@/lib/db";
+import type { LocalFase } from "@/lib/db";
 import { supabase } from "@/lib/supabase";
 import { DollarSign, Calendar as CalendarIcon, TrendingUp, Filter, Check, ChevronDown } from "lucide-react";
 import { cn } from "@/components/ui/utils";
@@ -24,7 +24,7 @@ export const VentasGanadasTile = () => {
 
     // 2. Fetch opportunities and phases
     const { opportunities } = useOpportunities();
-    const [phases, setPhases] = useState<LocalPhase[] | undefined>(undefined);
+    const [phases, setPhases] = useState<LocalFase[] | undefined>(undefined);
 
     useEffect(() => {
         let cancelled = false;
@@ -33,7 +33,7 @@ export const VentasGanadasTile = () => {
             .select("*")
             .then(({ data }) => {
                 if (!cancelled && data) {
-                    setPhases(data as LocalPhase[]);
+                    setPhases(data as LocalFase[]);
                 }
             });
         return () => {
