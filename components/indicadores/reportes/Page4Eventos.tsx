@@ -15,7 +15,6 @@ import { downloadCSV } from "@/lib/utils/informes";
 import { currentWeekMarkLine, getISOWeek, getWeekKey, withCurrentWeekMarker } from "./weekUtils";
 import { EChartsCallbackParams } from "./echartsTypes";
 import { isPlausibleYear } from "./dateUtils";
-import { getZonaByDepartamentoId, ZONA_OPTIONS } from "./zonas";
 import { expandSelectedPhaseIds, selectPhasesForPicker } from "@/lib/opportunityPhaseCatalog";
 
 const MONTH_LABELS = [
@@ -35,7 +34,8 @@ interface Filters {
     month: string;
     day: string;
     week: string;
-    asesorIds: string[]; // also set via chart/table click cross-filter
+    asesorIds: string[]; // Responsable: dueño de la oportunidad/cuenta. También se setea vía chart/table click.
+    asignadoIds: string[]; // Asignado a: quien tiene a cargo el evento/tarea (user_id de la actividad).
     clasificacionIds: string[];
     subclasificacionId: string;
     zonaId: string;
@@ -52,6 +52,7 @@ const EMPTY_FILTERS: Filters = {
     day: "",
     week: "",
     asesorIds: [],
+    asignadoIds: [],
     clasificacionIds: [],
     subclasificacionId: "",
     zonaId: "",
@@ -71,7 +72,7 @@ const DETAIL_KIND_LABELS: Record<DetailKind, string> = {
 };
 
 export function Page4Eventos() {
-    const { users, channels, accountsMap, subclasificaciones, activityClassifications, phases } = useIndicadoresLookups();
+    const { users, channels, accountsMap, subclasificaciones, activityClassifications, phases, zones, userZonaMap } = useIndicadoresLookups();
     const { tipoByVendedor } = useCanalPropioVendedores();
     // Live from Supabase, same rationale as Page 3: the offline cache can be
     // stale for this data even right after a manual sync.
@@ -94,6 +95,10 @@ export function Page4Eventos() {
         () => channels.map(c => ({ value: c.id, label: c.nombre })),
         [channels]
     );
+    const zonaOptions: SearchableSelectOption[] = useMemo(
+        () => zones.map(z => ({ value: z.id, label: z.nombre })),
+        [zones]
+    );
     const isCanalPropio = filters.canalId === CANAL_PROPIO_ID;
 
     const setCanalFilter = (canalId: string) => {
@@ -102,7 +107,6 @@ export function Page4Eventos() {
             canalId,
             tiposCanal: canalId === CANAL_PROPIO_ID ? prev.tiposCanal : [],
             subclasificacionId: "",
-            zonaId: "",
             faseIds: [],
         }));
     };
@@ -244,6 +248,7 @@ export function Page4Eventos() {
         const hastaDate = filters.hasta ? new Date(`${filters.hasta}T23:59:59.999`) : null;
         const tipoSet = isCanalPropio && filters.tiposCanal.length > 0 ? new Set(filters.tiposCanal) : null;
         const asesorSet = filters.asesorIds.length > 0 ? new Set(filters.asesorIds) : null;
+        const asignadoSet = filters.asignadoIds.length > 0 ? new Set(filters.asignadoIds) : null;
         const clasifSet = filters.clasificacionIds.length > 0 ? new Set(filters.clasificacionIds.map(Number)) : null;
         const subclasId = filters.subclasificacionId ? Number(filters.subclasificacionId) : null;
         const faseIdSet = filters.faseIds.length > 0 ? new Set(expandSelectedPhaseIds(filters.faseIds, phases)) : null;
@@ -251,15 +256,16 @@ export function Page4Eventos() {
             if (a.is_deleted) return false;
             const assignedId = resolveAssignedAdvisor(a);
             if (asesorSet && (!assignedId || !asesorSet.has(assignedId))) return false;
+            if (asignadoSet && (!a.user_id || !asignadoSet.has(a.user_id))) return false;
             if (clasifSet && (a.clasificacion_id == null || !clasifSet.has(a.clasificacion_id))) return false;
             if (faseIdSet) {
                 const faseId = a.opportunity_id ? oppFaseMap.get(a.opportunity_id) : undefined;
                 if (faseId == null || !faseIdSet.has(faseId)) return false;
             }
-            const acc = filters.canalId || subclasId || filters.zonaId ? resolveAccount(a) : undefined;
+            const acc = filters.canalId || subclasId ? resolveAccount(a) : undefined;
             if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
             if (subclasId && acc?.subclasificacion_id !== subclasId) return false;
-            if (filters.zonaId && getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
+            if (filters.zonaId && userZonaMap.get(assignedId || "") !== filters.zonaId) return false;
             if (tipoSet) {
                 const tipo = assignedId ? tipoByVendedor.get(assignedId) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
@@ -276,7 +282,7 @@ export function Page4Eventos() {
             }
             return true;
         });
-    }, [activities, filters, isCanalPropio, resolveAccount, resolveAssignedAdvisor, oppFaseMap, tipoByVendedor, phases]);
+    }, [activities, filters, isCanalPropio, resolveAccount, resolveAssignedAdvisor, oppFaseMap, tipoByVendedor, phases, userZonaMap]);
 
     const completados = useMemo(() => eventos.filter(a => a.is_completed), [eventos]);
 
@@ -339,14 +345,14 @@ export function Page4Eventos() {
             const acc = o.account_id ? accountsMap.get(o.account_id) : undefined;
             if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
             if (subclasId && acc?.subclasificacion_id !== subclasId) return false;
-            if (filters.zonaId && getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
+            if (filters.zonaId && userZonaMap.get(o.owner_user_id || "") !== filters.zonaId) return false;
             if (tipoSet) {
                 const tipo = o.owner_user_id ? tipoByVendedor.get(o.owner_user_id) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
             }
             return true;
         });
-    }, [opportunities, filters.canalId, filters.subclasificacionId, filters.zonaId, filters.asesorIds, filters.tiposCanal, isCanalPropio, accountsMap, tipoByVendedor]);
+    }, [opportunities, filters.canalId, filters.subclasificacionId, filters.zonaId, filters.asesorIds, filters.tiposCanal, isCanalPropio, accountsMap, tipoByVendedor, userZonaMap]);
 
     // Mismo criterio que computeOpportunityActivitySummary (lib/opportunityActivities.ts):
     // una oportunidad "tiene actividad" si existe al menos una actividad no
@@ -449,7 +455,8 @@ export function Page4Eventos() {
             .map(a => {
                 const assignedId = resolveAssignedAdvisor(a);
                 return {
-                    asesor: assignedId ? userNameMap.get(assignedId) || "Sin asesor" : "Sin asesor",
+                    responsable: assignedId ? userNameMap.get(assignedId) || "Sin responsable" : "Sin responsable",
+                    asignadoA: a.user_id ? userNameMap.get(a.user_id) || "Sin asignar" : "Sin asignar",
                     asunto: a.asunto?.trim() || "Sin asunto",
                     cuenta: resolveAccount(a)?.nombre || "Sin cuenta",
                     fase: resolveFaseNombre(a),
@@ -462,7 +469,8 @@ export function Page4Eventos() {
         downloadCSV(
             rows,
             [
-                { header: "Asesor", key: "asesor" },
+                { header: "Responsable", key: "responsable" },
+                { header: "Asignado a", key: "asignadoA" },
                 { header: "Asunto", key: "asunto" },
                 { header: "Cuenta", key: "cuenta" },
                 { header: "Fase", key: "fase" },
@@ -583,7 +591,7 @@ export function Page4Eventos() {
 
     const hasActiveFilters =
         filters.canalId || filters.tiposCanal.length > 0 || filters.year || filters.month || filters.day || filters.week ||
-        filters.asesorIds.length > 0 || filters.clasificacionIds.length > 0 || filters.subclasificacionId || filters.zonaId ||
+        filters.asesorIds.length > 0 || filters.asignadoIds.length > 0 || filters.clasificacionIds.length > 0 || filters.subclasificacionId || filters.zonaId ||
         filters.faseIds.length > 0 || filters.desde || filters.hasta;
 
     return (
@@ -624,12 +632,10 @@ export function Page4Eventos() {
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">SubClasificación</label>
                         <SearchableSelect options={subclasOptions} value={filters.subclasificacionId} onChange={v => setFilter("subclasificacionId", v)} placeholder="Todas" />
                     </div>
-                    {filters.canalId && (
-                        <div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
-                            <SearchableSelect options={ZONA_OPTIONS} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
-                        </div>
-                    )}
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
+                        <SearchableSelect options={zonaOptions} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
+                    </div>
                     {filters.canalId && (
                         <div>
                             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Fase</label>
@@ -641,8 +647,12 @@ export function Page4Eventos() {
                         <MultiSelect options={clasificacionOptions} selected={filters.clasificacionIds} onChange={v => setFilter("clasificacionIds", v)} placeholder="Todas" />
                     </div>
                     <div>
-                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Asesor</label>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1" title="Dueño de la oportunidad o cuenta">Responsable</label>
                         <MultiSelect options={asesorOptions} selected={filters.asesorIds} onChange={v => setFilter("asesorIds", v)} placeholder="Todos" />
+                    </div>
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1" title="A quién se le encargó el evento/tarea">Asignado a</label>
+                        <MultiSelect options={asesorOptions} selected={filters.asignadoIds} onChange={v => setFilter("asignadoIds", v)} placeholder="Todos" />
                     </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Año</label>

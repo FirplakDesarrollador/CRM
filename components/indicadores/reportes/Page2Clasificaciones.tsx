@@ -12,7 +12,6 @@ import { SearchableSelect, SearchableSelectOption } from "@/components/ui/Search
 import { MultiSelect, Option } from "@/components/ui/MultiSelect";
 import { EChartsCallbackParams } from "./echartsTypes";
 import { isPlausibleYear } from "./dateUtils";
-import { getZonaByDepartamentoId, ZONA_OPTIONS } from "./zonas";
 
 const MONTH_LABELS = [
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -43,16 +42,11 @@ export function Page2Clasificaciones() {
     const { user, isVendedor } = useCurrentUser();
     const { activities } = useActivities();
     const { opportunities } = useOpportunities();
-    const { channels, users, accountsMap, activityClassifications } = useIndicadoresLookups();
+    const { channels, users, accountsMap, activityClassifications, zones, userZonaMap } = useIndicadoresLookups();
     const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
 
     const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) => {
-        setFilters(prev => {
-            const next = { ...prev, [key]: value };
-            // Zona depende del canal elegido; se resetea si el canal cambia.
-            if (key === "canalId") next.zonaId = "";
-            return next;
-        });
+        setFilters(prev => ({ ...prev, [key]: value }));
     };
 
     // Activities only link to an opportunity sometimes; when account_id is empty,
@@ -89,6 +83,11 @@ export function Page2Clasificaciones() {
     const canalOptions: SearchableSelectOption[] = useMemo(
         () => channels.map(c => ({ value: c.id, label: c.nombre })),
         [channels]
+    );
+
+    const zonaOptions: SearchableSelectOption[] = useMemo(
+        () => zones.map(z => ({ value: z.id, label: z.nombre })),
+        [zones]
     );
 
     const yearOptions: SearchableSelectOption[] = useMemo(() => {
@@ -132,10 +131,10 @@ export function Page2Clasificaciones() {
             if (isVendedor && user?.id && !canViewAllAccountsContactsOpportunities(user) && a.user_id !== user.id) return false;
             if (ownerSet && (!a.user_id || !ownerSet.has(a.user_id))) return false;
             if (clasifSet && (a.clasificacion_id == null || !clasifSet.has(a.clasificacion_id))) return false;
-            if (filters.canalId || filters.zonaId) {
+            if (filters.zonaId && userZonaMap.get(a.user_id || "") !== filters.zonaId) return false;
+            if (filters.canalId) {
                 const acc = resolveAccount(a);
-                if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
-                if (filters.zonaId && getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
+                if (acc?.canal_id !== filters.canalId) return false;
             }
             if (yearNum != null || monthNum != null || dayNum != null) {
                 if (!a.fecha_inicio) return false;
@@ -146,7 +145,7 @@ export function Page2Clasificaciones() {
             }
             return true;
         });
-    }, [activities, filters, isVendedor, user, resolveAccount]);
+    }, [activities, filters, isVendedor, user, resolveAccount, userZonaMap]);
 
     // --- Bar chart: cantidad de clasificaciones -----------------------------
     const chartData = useMemo(() => {
@@ -259,12 +258,10 @@ export function Page2Clasificaciones() {
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Canal</label>
                         <SearchableSelect options={canalOptions} value={filters.canalId} onChange={v => setFilter("canalId", v)} placeholder="Todos" />
                     </div>
-                    {filters.canalId && (
-                        <div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
-                            <SearchableSelect options={ZONA_OPTIONS} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
-                        </div>
-                    )}
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
+                        <SearchableSelect options={zonaOptions} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
+                    </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Año</label>
                         <SearchableSelect options={yearOptions} value={filters.year} onChange={v => setFilter("year", v)} placeholder="Todas" />
