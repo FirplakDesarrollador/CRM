@@ -5,7 +5,7 @@ import { getPhaseOutcomeByName, splitPhaseIdsByOutcome, type PhaseOutcome } from
 import { useCurrentUser } from '@/lib/hooks/useCurrentUser';
 import { useUsers } from '@/lib/hooks/useUsers';
 import { supabase } from '@/lib/supabase';
-import { downloadExcel, downloadCSV, downloadSopExcel, ExportColumn, SopRow, mapOpportunityReportRow, mapActivityReportRow, fetchAllInChunks, resolveExportScope } from '@/lib/utils/informes';
+import { downloadExcel, downloadCSV, downloadSopExcel, ExportColumn, SopRow, mapOpportunityReportRow, mapActivityReportRow, fetchAllInChunks, resolveExportScope, buildUserNameMap, collectActivityAssigneeIds, hydrateUserNameMap } from '@/lib/utils/informes';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { FileSpreadsheet, Loader2, Download, TableProperties, Users, Briefcase, Building2, Calendar as CalendarIcon, Filter, RotateCcw, DollarSign, MapPin, Tag } from 'lucide-react';
@@ -336,7 +336,7 @@ export default function InformesPage() {
 
             // 1. Cargar Catálogos para Mapeo (Lookups)
             const [
-                { data: users },
+                users,
                 { data: segments },
                 { data: lossReasons },
                 { data: departments },
@@ -347,7 +347,11 @@ export default function InformesPage() {
                 { data: tiposActividad },
                 { data: countries }
             ] = await Promise.all([
-                supabase.from('CRM_Usuarios').select('id, full_name, email'),
+                // Catálogo completo (PostgREST corta en 1000). El nombre del asignado
+                // sale de aquí, no de una consulta por fila.
+                fetchAllInChunks(
+                    supabase.from('CRM_Usuarios').select('id, full_name, email').order('id', { ascending: true })
+                ),
                 supabase.from('CRM_Segmentos').select('id, nombre'),
                 supabase.from('CRM_RazonesPerdida').select('id, descripcion'),
                 supabase.from('CRM_Departamentos').select('id, nombre'),
@@ -361,8 +365,7 @@ export default function InformesPage() {
 
             const getJoinedSingle = (rel: any) => Array.isArray(rel) ? rel[0] : rel;
 
-            const userMap = new Map<string, string>();
-            users?.forEach(u => userMap.set(u.id, u.full_name || u.email || '-'));
+            const userMap = buildUserNameMap(users);
 
             const segmentMap = new Map<number, string>();
             segments?.forEach(s => segmentMap.set(s.id, s.nombre));
@@ -725,7 +728,7 @@ export default function InformesPage() {
                     cuenta:CRM_Cuentas(nombre, canal_id, pais_id),
                     fase:CRM_FasesOportunidad(nombre, canal_id),
                     segmento:CRM_Segmentos(nombre),
-                    actividades:CRM_Actividades(id, fecha_inicio, fecha_fin, is_completed, created_at, is_deleted)
+                    actividades:CRM_Actividades(id, user_id, fecha_inicio, fecha_fin, is_completed, created_at, is_deleted)
                 `;
                 columns = [
                     { header: 'ID', key: 'id' },
@@ -747,6 +750,7 @@ export default function InformesPage() {
                     { header: 'FECHA ENTREGA', key: 'fecha_entrega', width: 18 },
                     { header: 'FECHA ACTIVIDAD', key: 'fecha_actividad', width: 20 },
                     { header: 'ESTADO ACTIVIDAD', key: 'estado_actividad', width: 18 },
+                    { header: 'ASIGNADO ACTIVIDAD', key: 'asignado_actividad', width: 25 },
                     { header: 'SETTER', key: 'setter', width: 15 },
                     { header: 'ORIGEN', key: 'origen_oportunidad', width: 20 },
                     { header: 'DEPARTAMENTO', key: 'departamento_nombre', width: 20 },
@@ -1011,6 +1015,19 @@ export default function InformesPage() {
                 alert("No se encontraron registros con los filtros seleccionados.");
                 setIsExporting(false);
                 return;
+            }
+
+            if (selectedEntidad === 'oportunidades') {
+                // Los asignados pueden ser otros asesores, no solo el usuario de la sesión.
+                // Se piden en lotes por id; el mapa ya trae el catálogo paginado.
+                await hydrateUserNameMap(userMap, collectActivityAssigneeIds(data), async (ids) => {
+                    const { data: rows, error } = await supabase
+                        .from('CRM_Usuarios')
+                        .select('id, full_name, email')
+                        .in('id', ids);
+                    if (error) throw error;
+                    return rows || [];
+                });
             }
 
             const flattenedData = data.map(flattenFn);

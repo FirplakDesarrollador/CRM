@@ -431,22 +431,29 @@ export function formatActivityDate(rawDate: unknown): string {
   }).format(d).replace(',', '');
 }
 
+const EMPTY_ACTIVITY_INFO = {
+  fecha_actividad: '-',
+  estado_actividad: '-',
+  asignado_user_id: null as string | null
+};
+
+/** user_id de CRM_Actividades: asesor al que está asignada la actividad. */
+function activityAssigneeUserId(activity: { user_id?: unknown } | null | undefined): string | null {
+  if (!activity || activity.user_id === null || activity.user_id === undefined) return null;
+  const id = String(activity.user_id).trim();
+  return id || null;
+}
+
 export function resolveOpportunityActivityInfo(actividades: any[] | any) {
   if (!actividades) {
-    return {
-      fecha_actividad: '-',
-      estado_actividad: '-'
-    };
+    return { ...EMPTY_ACTIVITY_INFO };
   }
 
   const actList = (Array.isArray(actividades) ? actividades : [actividades])
     .filter(a => a && !a.is_deleted);
 
   if (actList.length === 0) {
-    return {
-      fecha_actividad: '-',
-      estado_actividad: '-'
-    };
+    return { ...EMPTY_ACTIVITY_INFO };
   }
 
   // 1. Prioridad: actividades pendientes
@@ -477,8 +484,82 @@ export function resolveOpportunityActivityInfo(actividades: any[] | any) {
 
   return {
     fecha_actividad: fechaStr,
-    estado_actividad: estadoStr
+    estado_actividad: estadoStr,
+    asignado_user_id: activityAssigneeUserId(target)
   };
+}
+
+/**
+ * Mapa id → nombre para el informe. Misma fuente que el resto del CRM:
+ * CRM_Usuarios.full_name (email solo si el nombre viene vacío).
+ */
+export function buildUserNameMap(
+  users: Array<{ id?: string | null; full_name?: string | null; email?: string | null }> | null | undefined
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const user of users || []) {
+    const id = typeof user?.id === 'string' ? user.id.trim() : '';
+    if (!id) continue;
+    const name = typeof user.full_name === 'string' ? user.full_name.trim() : '';
+    const email = typeof user.email === 'string' ? user.email.trim() : '';
+    map.set(id, name || email || '-');
+  }
+  return map;
+}
+
+export function lookupReportUserName(userMap: Map<string, string>, userId: string | null | undefined): string {
+  if (!userId) return '-';
+  const name = userMap.get(userId);
+  if (!name || !name.trim() || name.trim() === '-') return '-';
+  return name.trim();
+}
+
+/** Ids de asignado de la actividad que el informe muestra en cada fila (sin duplicar). */
+export function collectActivityAssigneeIds(
+  opportunities: Array<{ actividades?: unknown; actividad?: unknown }> | null | undefined
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const item of opportunities || []) {
+    const info = resolveOpportunityActivityInfo(item?.actividades ?? item?.actividad);
+    const id = info.asignado_user_id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** Tamaño de cada .in(id) al completar nombres que no vinieron en el catálogo. */
+export const USER_LOOKUP_CHUNK = 200;
+
+/**
+ * Completa el mapa con los asignados que falten, en lotes.
+ * No hace una consulta por oportunidad (un export de 28k filas no puede ser N+1).
+ */
+export async function hydrateUserNameMap(
+  userMap: Map<string, string>,
+  userIds: Iterable<string>,
+  fetchUsersByIds: (ids: string[]) => Promise<Array<{ id?: string | null; full_name?: string | null; email?: string | null }>>
+): Promise<Map<string, string>> {
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  for (const rawId of userIds) {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || seen.has(id) || userMap.has(id)) continue;
+    seen.add(id);
+    missing.push(id);
+  }
+
+  for (let i = 0; i < missing.length; i += USER_LOOKUP_CHUNK) {
+    const slice = missing.slice(i, i + USER_LOOKUP_CHUNK);
+    const rows = await fetchUsersByIds(slice);
+    for (const [id, name] of buildUserNameMap(rows)) {
+      userMap.set(id, name);
+    }
+  }
+
+  return userMap;
 }
 
 /**
@@ -526,6 +607,7 @@ export function mapOpportunityReportRow(
     setter: item.setter || '-',
     fecha_actividad: activityInfo.fecha_actividad,
     estado_actividad: activityInfo.estado_actividad,
+    asignado_actividad: lookupReportUserName(lookups.userMap, activityInfo.asignado_user_id),
     // Fecha estimada de cierre (columna date fecha_cierre_estimada), mismo formato DD/MM/AAAA del listado.
     fecha_estimada: formatDateOnlyDMY(item.fecha_cierre_estimada) || '-',
     // Fecha real de cierre: solo para Cerrada Ganada / Cerrada Perdida
