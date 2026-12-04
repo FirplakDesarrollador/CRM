@@ -13,7 +13,6 @@ import { currentWeekMarkLine, getWeekKey, withCurrentWeekMarker } from "./weekUt
 import { ResultadoBucket as EstadoBucket, buildPhaseOutcomeMap, getResultadoBucket } from "./faseResultadoUtils";
 import { EChartsCallbackParams } from "./echartsTypes";
 import { isPlausibleYear } from "./dateUtils";
-import { getZonaByDepartamentoId, ZONA_OPTIONS } from "./zonas";
 
 const MONTH_LABELS = [
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -62,7 +61,7 @@ const EMPTY_FILTERS: Filters = {
 const CANAL_PROPIO_ID = "PROPIO";
 
 export function Page5Cuentas() {
-    const { channels, users, subclasificaciones, phases } = useIndicadoresLookups();
+    const { channels, users, subclasificaciones, phases, zones, userZonaMap } = useIndicadoresLookups();
     const outcomeMap = useMemo(() => buildPhaseOutcomeMap(phases), [phases]);
     const { tipoByVendedor } = useCanalPropioVendedores();
     // Live from Supabase, same rationale as pages 3-4: the offline cache can
@@ -79,6 +78,10 @@ export function Page5Cuentas() {
         () => channels.map(c => ({ value: c.id, label: c.nombre })),
         [channels]
     );
+    const zonaOptions: SearchableSelectOption[] = useMemo(
+        () => zones.map(z => ({ value: z.id, label: z.nombre })),
+        [zones]
+    );
     const isCanalPropio = filters.canalId === CANAL_PROPIO_ID;
 
     const setCanalFilter = (canalId: string) => {
@@ -87,7 +90,6 @@ export function Page5Cuentas() {
             canalId,
             tiposCanal: canalId === CANAL_PROPIO_ID ? prev.tiposCanal : [],
             subclasificacionId: "",
-            zonaId: "",
         }));
     };
 
@@ -158,7 +160,7 @@ export function Page5Cuentas() {
             if (asesorSet && (!a.owner_user_id || !asesorSet.has(a.owner_user_id))) return false;
             if (filters.canalId && a.canal_id !== filters.canalId) return false;
             if (subclasId && a.subclasificacion_id !== subclasId) return false;
-            if (filters.zonaId && getZonaByDepartamentoId(a.departamento_id) !== filters.zonaId) return false;
+            if (filters.zonaId && userZonaMap.get(a.owner_user_id || "") !== filters.zonaId) return false;
             if (tipoSet) {
                 const tipo = a.owner_user_id ? tipoByVendedor.get(a.owner_user_id) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
@@ -171,7 +173,7 @@ export function Page5Cuentas() {
             }
             return true;
         });
-    }, [accounts, filters, isCanalPropio, tipoByVendedor]);
+    }, [accounts, filters, isCanalPropio, tipoByVendedor, userZonaMap]);
 
     const accountsFiltered = useMemo(() => {
         if (filters.estados.length === 0) return accountsWithoutEstado;
@@ -328,12 +330,10 @@ export function Page5Cuentas() {
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">SubClasificación</label>
                         <SearchableSelect options={subclasOptions} value={filters.subclasificacionId} onChange={v => setFilter("subclasificacionId", v)} placeholder="Todas" />
                     </div>
-                    {filters.canalId && (
-                        <div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
-                            <SearchableSelect options={ZONA_OPTIONS} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
-                        </div>
-                    )}
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
+                        <SearchableSelect options={zonaOptions} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
+                    </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Resultado (fase)</label>
                         <MultiSelect options={ESTADO_OPTIONS} selected={filters.estados} onChange={v => setFilter("estados", v as EstadoBucket[])} placeholder="Todos" />

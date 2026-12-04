@@ -7,8 +7,10 @@ import type {
     LocalSegmento,
     LocalActivityClassification,
 } from "@/lib/db";
-import { supabase } from "@/lib/supabase";
 import { useUsers } from "@/lib/hooks/useUsers";
+import { useZones } from "@/lib/hooks/useZones";
+import { useLiveAccounts } from "@/lib/hooks/useLiveAccounts";
+import { fetchAllRowsCached, getCachedRows, onLiveDataRefresh } from "@/lib/hooks/liveDataCache";
 
 export interface IndicadoresChannel {
     id: string;
@@ -23,49 +25,78 @@ export interface IndicadoresAccountInfo {
     nombre?: string | null;
 }
 
+const CATALOG_TABLES = {
+    channels: { table: "CRM_Canales", columns: "id, nombre" },
+    phases: { table: "CRM_FasesOportunidad", columns: "*" },
+    subclasificaciones: { table: "CRM_Subclasificacion", columns: "*" },
+    segments: { table: "CRM_Segmentos", columns: "*" },
+    activityClassifications: { table: "CRM_Activity_Clasificacion", columns: "*" },
+} as const;
+
 /**
  * Shared lookup data (channels, phases, subclassifications, segments, users,
  * accounts map) for the native indicadores report pages that replace the
  * embedded Power BI iframe.
+ *
+ * Each of the 6 report pages mounts this hook independently and unmounts it
+ * when the user switches tabs — these catalogs are small, but fetching all
+ * five of them fresh on every single tab switch still added up. They're
+ * routed through the same cached/paginated fetcher as the bigger live
+ * tables (see liveDataCache.ts) so switching tabs reuses the last fetch
+ * instead of re-downloading every catalog each time.
  */
 export function useIndicadoresLookups() {
-    const [phases, setPhases] = useState<LocalFase[]>([]);
-    const [subclasificaciones, setSubclasificaciones] = useState<LocalSubclasificacion[]>([]);
-    const [segments, setSegments] = useState<LocalSegmento[]>([]);
-    const [accounts, setAccounts] = useState<Array<{ id: string } & IndicadoresAccountInfo>>([]);
-    const [activityClassifications, setActivityClassifications] = useState<LocalActivityClassification[]>([]);
+    const [phases, setPhases] = useState<LocalFase[]>(() => getCachedRows(CATALOG_TABLES.phases.table) || []);
+    const [subclasificaciones, setSubclasificaciones] = useState<LocalSubclasificacion[]>(
+        () => getCachedRows(CATALOG_TABLES.subclasificaciones.table) || []
+    );
+    const [segments, setSegments] = useState<LocalSegmento[]>(() => getCachedRows(CATALOG_TABLES.segments.table) || []);
+    const [activityClassifications, setActivityClassifications] = useState<LocalActivityClassification[]>(
+        () => getCachedRows(CATALOG_TABLES.activityClassifications.table) || []
+    );
+    const [channels, setChannels] = useState<IndicadoresChannel[]>(
+        () => getCachedRows(CATALOG_TABLES.channels.table) || []
+    );
     const { users, isLoading: isLoadingUsers } = useUsers();
+    const { zones } = useZones();
+    // CRM_Cuentas can run 50k+ rows — fetched once, paginated and cached,
+    // shared with Page5Cuentas's own useLiveAccounts() instead of each
+    // maintaining a separate full-table fetch.
+    const { accounts } = useLiveAccounts();
 
-    const [channels, setChannels] = useState<IndicadoresChannel[]>([]);
+    const [refreshToken, setRefreshToken] = useState(0);
+    useEffect(() => onLiveDataRefresh(() => setRefreshToken(t => t + 1)), []);
+
     useEffect(() => {
         let active = true;
         Promise.all([
-            supabase.from("CRM_Canales").select("id, nombre").order("nombre"),
-            supabase.from("CRM_FasesOportunidad").select("*"),
-            supabase.from("CRM_Subclasificacion").select("*"),
-            supabase.from("CRM_Segmentos").select("*"),
-            supabase.from("CRM_Activity_Clasificacion").select("*"),
-            supabase
-                .from("CRM_Cuentas")
-                .select("id, canal_id, subclasificacion_id, departamento_id, owner_user_id, nombre")
-                .eq("is_deleted", false),
-        ]).then(([channelsRes, phasesRes, subclasRes, segmentsRes, actClassRes, accountsRes]) => {
+            fetchAllRowsCached<IndicadoresChannel>(CATALOG_TABLES.channels.table, CATALOG_TABLES.channels.columns),
+            fetchAllRowsCached<LocalFase>(CATALOG_TABLES.phases.table, CATALOG_TABLES.phases.columns),
+            fetchAllRowsCached<LocalSubclasificacion>(CATALOG_TABLES.subclasificaciones.table, CATALOG_TABLES.subclasificaciones.columns),
+            fetchAllRowsCached<LocalSegmento>(CATALOG_TABLES.segments.table, CATALOG_TABLES.segments.columns),
+            fetchAllRowsCached<LocalActivityClassification>(
+                CATALOG_TABLES.activityClassifications.table,
+                CATALOG_TABLES.activityClassifications.columns
+            ),
+        ]).then(([channelsRows, phasesRows, subclasRows, segmentsRows, actClassRows]) => {
             if (!active) return;
-            if (channelsRes.data) setChannels(channelsRes.data as IndicadoresChannel[]);
-            if (phasesRes.data) setPhases(phasesRes.data as LocalFase[]);
-            if (subclasRes.data) setSubclasificaciones(subclasRes.data as LocalSubclasificacion[]);
-            if (segmentsRes.data) setSegments(segmentsRes.data as LocalSegmento[]);
-            if (actClassRes.data) setActivityClassifications(actClassRes.data as LocalActivityClassification[]);
-            if (accountsRes.data) setAccounts(accountsRes.data as Array<{ id: string } & IndicadoresAccountInfo>);
+            // fetchAllRowsCached orders by id; channels are shown to the user
+            // in a dropdown, so keep them alphabetical by name as before.
+            setChannels([...channelsRows].sort((a, b) => a.nombre.localeCompare(b.nombre)));
+            setPhases(phasesRows);
+            setSubclasificaciones(subclasRows);
+            setSegments(segmentsRows);
+            setActivityClassifications(actClassRows);
         });
         return () => {
             active = false;
         };
-    }, []);
+    }, [refreshToken]);
 
     const accountsMap = useMemo(() => {
         const map = new Map<string, IndicadoresAccountInfo>();
         (accounts || []).forEach(a => {
+            if (a.is_deleted) return;
             map.set(a.id, {
                 canal_id: a.canal_id,
                 subclasificacion_id: a.subclasificacion_id,
@@ -85,12 +116,24 @@ export function useIndicadoresLookups() {
         [users]
     );
 
+    // Zona comercial real (CRM_Zonas), asignada por asesor en CRM_Usuarios.zona_id
+    // — no es una propiedad de la cuenta ni se deriva de su departamento.
+    const userZonaMap = useMemo(() => {
+        const map = new Map<string, string>();
+        (users || []).forEach(u => {
+            if (u.zona_id) map.set(u.id, u.zona_id);
+        });
+        return map;
+    }, [users]);
+
     return {
         phases: phases || [],
         subclasificaciones: subclasificaciones || [],
         segments: segments || [],
         activityClassifications: activityClassifications || [],
         channels,
+        zones,
+        userZonaMap,
         users: activeUsers,
         accountsMap,
         isLoading: isLoadingUsers,

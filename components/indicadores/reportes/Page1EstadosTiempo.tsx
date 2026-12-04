@@ -21,7 +21,6 @@ import {
 import type { PhaseOutcome } from "@/lib/opportunityPhase";
 import { EChartsCallbackParams } from "./echartsTypes";
 import { isPlausibleYear } from "./dateUtils";
-import { getZonaByDepartamentoId, ZONA_OPTIONS } from "./zonas";
 import { expandSelectedPhaseIds, selectPhasesForPicker } from "@/lib/opportunityPhaseCatalog";
 
 const MONTH_LABELS = [
@@ -119,7 +118,7 @@ function KpiCard({
 
 export function Page1EstadosTiempo() {
     const { opportunities } = useOpportunities();
-    const { phases, subclasificaciones, segments, channels, users, accountsMap } = useIndicadoresLookups();
+    const { phases, subclasificaciones, segments, channels, users, accountsMap, zones, userZonaMap } = useIndicadoresLookups();
     const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
     // Abierta / Cerrada ganada / Cerrada perdida se calcula SOLO por la fase.
     const outcomeMap = useMemo(() => buildPhaseOutcomeMap(phases), [phases]);
@@ -127,11 +126,9 @@ export function Page1EstadosTiempo() {
     const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) => {
         setFilters(prev => {
             const next = { ...prev, [key]: value };
-            // Etapas and Zona depend on the selected channel; reset them if the channel changes.
-            if (key === "canalId") {
-                next.faseIds = [];
-                next.zonaId = "";
-            }
+            // Etapas dependen del canal elegido; Zona es un atributo del asesor
+            // (CRM_Zonas) y no depende del canal.
+            if (key === "canalId") next.faseIds = [];
             return next;
         });
     };
@@ -160,6 +157,11 @@ export function Page1EstadosTiempo() {
     const canalOptions: SearchableSelectOption[] = useMemo(
         () => channels.map(c => ({ value: c.id, label: c.nombre })),
         [channels]
+    );
+
+    const zonaOptions: SearchableSelectOption[] = useMemo(
+        () => zones.map(z => ({ value: z.id, label: z.nombre })),
+        [zones]
     );
 
     const subclasOptions: SearchableSelectOption[] = useMemo(
@@ -206,10 +208,7 @@ export function Page1EstadosTiempo() {
         return base.filter(o => {
             if (o.is_deleted) return false;
             if (faseIdSet && !faseIdSet.has(Number(o.fase_id))) return false;
-            if (filters.zonaId) {
-                const acc = o.account_id ? accountsMap.get(o.account_id) : undefined;
-                if (getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
-            }
+            if (filters.zonaId && userZonaMap.get(o.owner_user_id || "") !== filters.zonaId) return false;
             if (yearNum != null || monthNum != null) {
                 if (!o.fecha_cierre_estimada) return false;
                 const d = new Date(o.fecha_cierre_estimada);
@@ -218,7 +217,7 @@ export function Page1EstadosTiempo() {
             }
             return true;
         });
-    }, [opportunities, filters, accountsMap, phases]);
+    }, [opportunities, filters, accountsMap, phases, userZonaMap]);
 
     const filtered = useMemo(() => {
         if (filters.estados.length === 0) return filteredWithoutEstado;
@@ -392,12 +391,10 @@ export function Page1EstadosTiempo() {
                             <MultiSelect options={faseOptions} selected={filters.faseIds} onChange={v => setFilter("faseIds", v)} placeholder="Todas" />
                         </div>
                     )}
-                    {filters.canalId && (
-                        <div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
-                            <SearchableSelect options={ZONA_OPTIONS} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
-                        </div>
-                    )}
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
+                        <SearchableSelect options={zonaOptions} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
+                    </div>
                 </div>
                 {(filters.year || filters.month || filters.ownerIds.length > 0 || filters.estados.length > 0 || filters.canalId || filters.subclasificacionId || filters.segmentoId || filters.faseIds.length > 0 || filters.zonaId) && (
                     <button

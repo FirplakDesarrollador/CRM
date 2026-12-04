@@ -15,7 +15,6 @@ import { downloadCSV } from "@/lib/utils/informes";
 import { currentWeekMarkLine, getISOWeek, getWeekKey, withCurrentWeekMarker } from "./weekUtils";
 import { EChartsCallbackParams } from "./echartsTypes";
 import { isPlausibleYear } from "./dateUtils";
-import { getZonaByDepartamentoId, ZONA_OPTIONS } from "./zonas";
 import { expandSelectedPhaseIds, selectPhasesForPicker } from "@/lib/opportunityPhaseCatalog";
 
 const MONTH_LABELS = [
@@ -71,7 +70,7 @@ const DETAIL_KIND_LABELS: Record<DetailKind, string> = {
 };
 
 export function Page4Eventos() {
-    const { users, channels, accountsMap, subclasificaciones, activityClassifications, phases } = useIndicadoresLookups();
+    const { users, channels, accountsMap, subclasificaciones, activityClassifications, phases, zones, userZonaMap } = useIndicadoresLookups();
     const { tipoByVendedor } = useCanalPropioVendedores();
     // Live from Supabase, same rationale as Page 3: the offline cache can be
     // stale for this data even right after a manual sync.
@@ -94,6 +93,10 @@ export function Page4Eventos() {
         () => channels.map(c => ({ value: c.id, label: c.nombre })),
         [channels]
     );
+    const zonaOptions: SearchableSelectOption[] = useMemo(
+        () => zones.map(z => ({ value: z.id, label: z.nombre })),
+        [zones]
+    );
     const isCanalPropio = filters.canalId === CANAL_PROPIO_ID;
 
     const setCanalFilter = (canalId: string) => {
@@ -102,7 +105,6 @@ export function Page4Eventos() {
             canalId,
             tiposCanal: canalId === CANAL_PROPIO_ID ? prev.tiposCanal : [],
             subclasificacionId: "",
-            zonaId: "",
             faseIds: [],
         }));
     };
@@ -256,10 +258,10 @@ export function Page4Eventos() {
                 const faseId = a.opportunity_id ? oppFaseMap.get(a.opportunity_id) : undefined;
                 if (faseId == null || !faseIdSet.has(faseId)) return false;
             }
-            const acc = filters.canalId || subclasId || filters.zonaId ? resolveAccount(a) : undefined;
+            const acc = filters.canalId || subclasId ? resolveAccount(a) : undefined;
             if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
             if (subclasId && acc?.subclasificacion_id !== subclasId) return false;
-            if (filters.zonaId && getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
+            if (filters.zonaId && userZonaMap.get(assignedId || "") !== filters.zonaId) return false;
             if (tipoSet) {
                 const tipo = assignedId ? tipoByVendedor.get(assignedId) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
@@ -276,7 +278,7 @@ export function Page4Eventos() {
             }
             return true;
         });
-    }, [activities, filters, isCanalPropio, resolveAccount, resolveAssignedAdvisor, oppFaseMap, tipoByVendedor, phases]);
+    }, [activities, filters, isCanalPropio, resolveAccount, resolveAssignedAdvisor, oppFaseMap, tipoByVendedor, phases, userZonaMap]);
 
     const completados = useMemo(() => eventos.filter(a => a.is_completed), [eventos]);
 
@@ -339,14 +341,14 @@ export function Page4Eventos() {
             const acc = o.account_id ? accountsMap.get(o.account_id) : undefined;
             if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
             if (subclasId && acc?.subclasificacion_id !== subclasId) return false;
-            if (filters.zonaId && getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
+            if (filters.zonaId && userZonaMap.get(o.owner_user_id || "") !== filters.zonaId) return false;
             if (tipoSet) {
                 const tipo = o.owner_user_id ? tipoByVendedor.get(o.owner_user_id) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
             }
             return true;
         });
-    }, [opportunities, filters.canalId, filters.subclasificacionId, filters.zonaId, filters.asesorIds, filters.tiposCanal, isCanalPropio, accountsMap, tipoByVendedor]);
+    }, [opportunities, filters.canalId, filters.subclasificacionId, filters.zonaId, filters.asesorIds, filters.tiposCanal, isCanalPropio, accountsMap, tipoByVendedor, userZonaMap]);
 
     // Mismo criterio que computeOpportunityActivitySummary (lib/opportunityActivities.ts):
     // una oportunidad "tiene actividad" si existe al menos una actividad no
@@ -624,12 +626,10 @@ export function Page4Eventos() {
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">SubClasificación</label>
                         <SearchableSelect options={subclasOptions} value={filters.subclasificacionId} onChange={v => setFilter("subclasificacionId", v)} placeholder="Todas" />
                     </div>
-                    {filters.canalId && (
-                        <div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
-                            <SearchableSelect options={ZONA_OPTIONS} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
-                        </div>
-                    )}
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
+                        <SearchableSelect options={zonaOptions} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
+                    </div>
                     {filters.canalId && (
                         <div>
                             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Fase</label>

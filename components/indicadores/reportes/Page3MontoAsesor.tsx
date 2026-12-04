@@ -13,7 +13,6 @@ import { currentWeekMarkLine, getISOWeek, getWeekKey, withCurrentWeekMarker } fr
 import { buildPhaseOutcomeMap, getResultadoBucket } from "./faseResultadoUtils";
 import { EChartsCallbackParams } from "./echartsTypes";
 import { isPlausibleYear } from "./dateUtils";
-import { getZonaByDepartamentoId, ZONA_OPTIONS } from "./zonas";
 
 const MONTH_LABELS = [
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -54,7 +53,7 @@ const CANAL_PROPIO_ID = "PROPIO";
 const WEEK_OPTIONS = Array.from({ length: 53 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
 
 export function Page3MontoAsesor() {
-    const { users, channels, accountsMap, subclasificaciones, segments, phases } = useIndicadoresLookups();
+    const { users, channels, accountsMap, subclasificaciones, segments, phases, zones, userZonaMap } = useIndicadoresLookups();
     const outcomeMap = useMemo(() => buildPhaseOutcomeMap(phases), [phases]);
     const { tipoByVendedor } = useCanalPropioVendedores();
     // Queried live from Supabase (not the offline Dexie cache): comparing
@@ -77,6 +76,10 @@ export function Page3MontoAsesor() {
         () => channels.map(c => ({ value: c.id, label: c.nombre })),
         [channels]
     );
+    const zonaOptions: SearchableSelectOption[] = useMemo(
+        () => zones.map(z => ({ value: z.id, label: z.nombre })),
+        [zones]
+    );
     const isCanalPropio = filters.canalId === CANAL_PROPIO_ID;
 
     const setCanalFilter = (canalId: string) => {
@@ -87,7 +90,6 @@ export function Page3MontoAsesor() {
             canalId,
             tiposCanal: canalId === CANAL_PROPIO_ID ? prev.tiposCanal : [],
             subclasificacionId: "",
-            zonaId: "",
         }));
     };
 
@@ -143,7 +145,7 @@ export function Page3MontoAsesor() {
             const acc = o.account_id ? accountsMap.get(o.account_id) : undefined;
             if (filters.canalId && acc?.canal_id !== filters.canalId) return false;
             if (subclasId && acc?.subclasificacion_id !== subclasId) return false;
-            if (filters.zonaId && getZonaByDepartamentoId(acc?.departamento_id) !== filters.zonaId) return false;
+            if (filters.zonaId && userZonaMap.get(o.owner_user_id || "") !== filters.zonaId) return false;
             if (tipoSet) {
                 const tipo = o.owner_user_id ? tipoByVendedor.get(o.owner_user_id) : undefined;
                 if (!tipo || !tipoSet.has(tipo)) return false;
@@ -157,7 +159,7 @@ export function Page3MontoAsesor() {
             }
             return true;
         });
-    }, [opportunities, filters, isCanalPropio, accountsMap, tipoByVendedor]);
+    }, [opportunities, filters, isCanalPropio, accountsMap, tipoByVendedor, userZonaMap]);
 
     // "won" = fase "Cerrada ganada" (el resultado se calcula solo por la fase). The weekly
     // "cerradas" chart uses this same ganadas-only population, not won+lost.
@@ -361,12 +363,10 @@ export function Page3MontoAsesor() {
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Segmentos</label>
                         <SearchableSelect options={segmentoOptions} value={filters.segmentoId} onChange={v => setFilter("segmentoId", v)} placeholder="Todos" />
                     </div>
-                    {filters.canalId && (
-                        <div>
-                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
-                            <SearchableSelect options={ZONA_OPTIONS} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
-                        </div>
-                    )}
+                    <div>
+                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Zona</label>
+                        <SearchableSelect options={zonaOptions} value={filters.zonaId} onChange={v => setFilter("zonaId", v)} placeholder="Todas" />
+                    </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Asesor</label>
                         <MultiSelect options={asesorOptions} selected={filters.asesorIds} onChange={v => setFilter("asesorIds", v)} placeholder="Todos" />
