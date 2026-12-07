@@ -31,6 +31,21 @@ describe('Opportunity owner is only written when it is changed on purpose', () =
         expect(payload.owner_user_id).toBe('gabriel');
     });
 
+    it('the insert ownership trigger ignores upserts of rows that already exist', () => {
+        // La app guarda con upsert (INSERT ... ON CONFLICT DO UPDATE). El BEFORE INSERT
+        // enforce_children_ownership_on_insert corre también en esa fase y ponía el dueño de la
+        // cuenta, así que cada reasignación volvía al dueño de la cuenta.
+        const migration = readFileSync(
+            path.join(process.cwd(), 'supabase', 'migrations', '20261207133000_ownership_trigger_skip_existing_rows.sql'),
+            'utf8',
+        );
+        expect(migration).toMatch(/CREATE OR REPLACE FUNCTION public\.enforce_children_ownership_on_insert\(\)/);
+        expect(migration).toMatch(/SELECT EXISTS \(SELECT 1 FROM %I\.%I WHERE id = \$1\)/);
+        expect(migration).toMatch(/IF v_exists THEN\s+RETURN NEW;/);
+        // Las filas nuevas siguen heredando el dueño de la cuenta.
+        expect(migration).toMatch(/NEW\.owner_user_id := v_owner_user_id;/);
+    });
+
     it('every opportunity edit path in useOpportunities uses the owner-safe payload', () => {
         const source = readFileSync(path.join(process.cwd(), 'lib', 'hooks', 'useOpportunities.ts'), 'utf8');
         // Solo la creación puede enviar el registro completo con su propietario.
