@@ -15,6 +15,7 @@ import { sanitizeQuoteItemUpdates } from "@/lib/quotePricing";
 import { shouldKeepDiscountOnQtyChange } from "@/lib/discountExceptions";
 import { toInputDate } from "@/lib/date-utils";
 import { B2C_CHANNEL_ID } from "@/lib/b2c";
+import { buildOpportunityWritePayload } from "@/lib/opportunityWritePayload";
 
 // Helper to fetch pricing from server
 async function fetchPricing(productId: string, channelId: string, qty: number) {
@@ -331,7 +332,7 @@ export function useOpportunities(filters?: { advisor_id?: string | null }) {
             }
 
             return [
-                { entityTable: 'CRM_Oportunidades', entityId: id, changes: sanitizeOpportunityForSync({ ...current, is_deleted: true }) },
+                { entityTable: 'CRM_Oportunidades', entityId: id, changes: buildOpportunityWritePayload(sanitizeOpportunityForSync({ ...current, is_deleted: true }), { is_deleted: true }) },
                 ...collaborators.map(col => ({ entityTable: 'CRM_Oportunidades_Colaboradores' as const, entityId: col.id, changes: { ...col, is_deleted: true } as unknown as Record<string, unknown> })),
                 ...quotes.map(quote => ({ entityTable: 'CRM_Cotizaciones' as const, entityId: quote.id, changes: { ...quote, is_deleted: true } as unknown as Record<string, unknown> })),
                 ...quoteItemsAll.map(item => {
@@ -420,7 +421,7 @@ export function useOpportunities(filters?: { advisor_id?: string | null }) {
             await db.opportunities.put(updated);
             if (quoteUpdates.length > 0) await db.quotes.bulkPut(quoteUpdates);
             return [
-                { entityTable: 'CRM_Oportunidades', entityId: id, changes: sanitizeOpportunityForSync(updated) },
+                { entityTable: 'CRM_Oportunidades', entityId: id, changes: buildOpportunityWritePayload(sanitizeOpportunityForSync(updated), sanitizedUpdates) },
                 ...quoteUpdates.map(quote => ({ entityTable: 'CRM_Cotizaciones' as const, entityId: quote.id, changes: quote as unknown as Record<string, unknown> }))
             ];
         });
@@ -440,7 +441,7 @@ async function performOpportunityUpdate(id: string, updates: any) {
         return [{
             entityTable: 'CRM_Oportunidades',
             entityId: id,
-            changes: sanitizeOpportunityForSync(updated),
+            changes: buildOpportunityWritePayload(sanitizeOpportunityForSync(updated), updates),
         }];
     });
 }
@@ -589,7 +590,7 @@ export function useQuotes(opportunityId?: string) {
                 ...(updatedOpp ? [{
                     entityTable: 'CRM_Oportunidades' as const,
                     entityId: updatedOpp.id,
-                    changes: sanitizeOpportunityForSync(updatedOpp),
+                    changes: buildOpportunityWritePayload(sanitizeOpportunityForSync(updatedOpp), {}),
                 }] : [])
             ];
         });
@@ -642,7 +643,7 @@ export function useQuotes(opportunityId?: string) {
                 ...(updatedOpp ? [{
                     entityTable: 'CRM_Oportunidades' as const,
                     entityId: updatedOpp.id,
-                    changes: sanitizeOpportunityForSync(updatedOpp),
+                    changes: buildOpportunityWritePayload(sanitizeOpportunityForSync(updatedOpp), {}),
                 }] : [])
             ];
         });
@@ -725,7 +726,7 @@ export function useQuotes(opportunityId?: string) {
                 ...(updatedOpp ? [{
                     entityTable: 'CRM_Oportunidades' as const,
                     entityId: updatedOpp.id,
-                    changes: sanitizeOpportunityForSync(updatedOpp),
+                    changes: buildOpportunityWritePayload(sanitizeOpportunityForSync(updatedOpp), {}),
                 }] : [])
             ];
         });
