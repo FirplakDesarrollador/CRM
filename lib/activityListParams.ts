@@ -9,6 +9,8 @@ export interface ActivityListUrlState {
     filterOwner?: string;
     filterStatus: 'all' | 'completed' | 'pending' | 'overdue';
     filterChannel: string;
+    /** Categoría de la oportunidad vinculada. Vacío = todas. */
+    filterCategory: string;
     filterDateFrom: string;
     filterDateTo: string;
     sortOrder: 'soonest' | 'latest' | 'title' | 'title_desc';
@@ -56,6 +58,9 @@ export function mergeActivityListSearchParams(
 
     if (state.filterChannel) params.set('channel', state.filterChannel);
     else params.delete('channel');
+
+    if (state.filterCategory) params.set('category', state.filterCategory);
+    else params.delete('category');
 
     if (state.filterDateFrom) params.set('dateFrom', state.filterDateFrom);
     else params.delete('dateFrom');
