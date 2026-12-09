@@ -24,6 +24,7 @@ const baseState = (overrides: Partial<ActivityListUrlState> = {}): ActivityListU
     filterUser: '',
     filterStatus: 'all',
     filterChannel: '',
+    filterCategory: '',
     filterDateFrom: '',
     filterDateTo: '',
     sortOrder: 'soonest',

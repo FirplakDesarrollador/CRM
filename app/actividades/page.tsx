@@ -29,7 +29,8 @@ import {
     User as UserIcon,
     X,
     CheckCircle,
-    AlertTriangle
+    AlertTriangle,
+    Tag
 } from 'lucide-react';
 import { handleEntityLinkClick } from '@/lib/utils/navigation';
 
@@ -46,6 +47,7 @@ import { sortActivities, splitUpToDateSections } from '@/lib/activityAgendaSecti
 import { matchesSearchTokens } from '@/lib/utils';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { UserPickerFilter } from '@/components/cuentas/UserPickerFilter';
+import { buildOpportunityCategoryMatcher, collectOpportunityCategoryOptions } from '@/lib/activityOpportunityCategory';
 
 type ActivityView = 'agenda' | 'month' | 'all';
 type ActivityStatus = 'all' | 'completed' | 'pending' | 'overdue';
@@ -235,6 +237,16 @@ function ActivitiesContent() {
         }
         return "";
     });
+    // Categoría de la oportunidad vinculada. Vacío = todas.
+    const [filterCategory, setFilterCategory] = useState<string>(() => {
+        const fromUrl = searchParams.get('category');
+        if (fromUrl) return fromUrl;
+        if (typeof window !== 'undefined') {
+            const saved = sessionStorage.getItem('crm_actividades_state');
+            if (saved) return new URLSearchParams(saved).get('category') || "";
+        }
+        return "";
+    });
 
     const [filterDateFrom, setFilterDateFrom] = useState<string>(() => {
         const fromUrl = searchParams.get('dateFrom');
@@ -289,6 +301,7 @@ function ActivitiesContent() {
         const subclassification = searchParams.get('subclassification') || saved.get('subclassification') || '';
         const status = (searchParams.get('status') || saved.get('status') || 'all') as ActivityStatus;
         const channel = searchParams.get('channel') || saved.get('channel') || '';
+        const category = searchParams.get('category') || saved.get('category') || '';
         const dateFrom = searchParams.get('dateFrom') || saved.get('dateFrom') || '';
         const dateTo = searchParams.get('dateTo') || saved.get('dateTo') || '';
         const viewUrl = (searchParams.get('view') || saved.get('view') || 'agenda') as ActivityView;
@@ -303,6 +316,7 @@ function ActivitiesContent() {
         setFilterSubclassification(subclassification);
         setFilterStatus(status);
         setFilterChannel(channel);
+        setFilterCategory(category);
         setFilterDateFrom(dateFrom);
         setFilterDateTo(dateTo);
         setView(viewUrl);
@@ -322,12 +336,13 @@ function ActivitiesContent() {
         filterOwner,
         filterStatus,
         filterChannel,
+        filterCategory,
         filterDateFrom,
         filterDateTo,
         sortOrder,
         agendaDateMode,
         omitCompleted,
-    }), [view, searchQuery, filterType, filterClassification, filterSubclassification, filterUser, filterOwner, filterStatus, filterChannel, filterDateFrom, filterDateTo, sortOrder, agendaDateMode, omitCompleted]);
+    }), [view, searchQuery, filterType, filterClassification, filterSubclassification, filterUser, filterOwner, filterStatus, filterChannel, filterCategory, filterDateFrom, filterDateTo, sortOrder, agendaDateMode, omitCompleted]);
 
     const listSearch = useMemo(() => {
         const merged = mergeActivityListSearchParams(new URLSearchParams(searchParams.toString()), listUrlState, undefined);
@@ -378,6 +393,7 @@ function ActivitiesContent() {
     const accounts = useLiveQuery(() => db.accounts.toArray(), [activeUserId, dbVersion]) || [];
     const opportunities = useLiveQuery(() => db.opportunities.toArray(), [activeUserId, dbVersion]) || [];
     const contacts = useLiveQuery(() => db.contacts.toArray(), [activeUserId, dbVersion]) || [];
+    const opportunityCategoryOptions = collectOpportunityCategoryOptions(opportunities);
 
     // Búsqueda por celular: la copia local no trae todos los contactos, así que en línea también se
     // consulta en Supabase (con la sesión del usuario, respeta RLS) qué cuentas/contactos tienen ese celular.
@@ -463,7 +479,7 @@ function ActivitiesContent() {
     // Reset display limit when search or filters change to improve perceived performance
     useEffect(() => {
         setDisplayLimit(20);
-    }, [debouncedSearchQuery, filterType, filterClassification, filterSubclassification, filterUser, filterOwner, filterStatus, filterChannel, filterDateFrom, filterDateTo]);
+    }, [debouncedSearchQuery, filterType, filterClassification, filterSubclassification, filterUser, filterOwner, filterStatus, filterChannel, filterCategory, filterDateFrom, filterDateTo]);
 
     const handlePrev = () => {
         const newDate = new Date(selectedDate);
@@ -521,6 +537,7 @@ function ActivitiesContent() {
         // Optimize lookup for search matches (O(1) instead of O(N))
         const oppMap = new Map(opportunities.map(o => [o.id, o]));
         const accMap = new Map(accounts.map(a => [a.id, a]));
+        const matchesOpportunityCategory = buildOpportunityCategoryMatcher(opportunities, filterCategory);
 
         const filtered = sourceActivities.filter(act => {
             if (act.is_deleted) return false;
@@ -595,6 +612,9 @@ function ActivitiesContent() {
                 if (actChannel !== filterChannel) return false;
             }
 
+            // Categoría de la oportunidad vinculada. Sin oportunidad o sin categoría no coincide.
+            if (!matchesOpportunityCategory(act.opportunity_id)) return false;
+
             // 8. NEW: Date Range
             if (filterDateFrom) {
                 if (new Date(act.fecha_inicio) < new Date(filterDateFrom + "T00:00:00")) return false;
@@ -607,7 +627,7 @@ function ActivitiesContent() {
         });
 
         return filtered;
-    }, [activities, filterType, filterClassification, filterSubclassification, debouncedSearchQuery, canViewAll, activeUserId, collaborativeOppIds, filterUserIds, filterOwnerIds, filterStatus, omitCompleted, filterChannel, filterDateFrom, filterDateTo, opportunities, accounts, contacts, serverPhoneMatches]);
+    }, [activities, filterType, filterClassification, filterSubclassification, debouncedSearchQuery, canViewAll, activeUserId, collaborativeOppIds, filterUserIds, filterOwnerIds, filterStatus, omitCompleted, filterChannel, filterCategory, filterDateFrom, filterDateTo, opportunities, accounts, contacts, serverPhoneMatches]);
 
     // Badge «Atrasadas»: mismo alcance de rol y de «Asignado a» que la lista, sin el filtro de estado.
     // Ignora el estado actual para que el número siga visible al elegir Pendientes o Todos.
@@ -960,7 +980,7 @@ function ActivitiesContent() {
                         </button>
 
                         {/* Clear Filters Button */}
-                        {(searchQuery || filterType || filterClassification || filterSubclassification || filterUser || filterOwner || filterStatus !== "all" || filterChannel || filterDateFrom || filterDateTo) && (
+                        {(searchQuery || filterType || filterClassification || filterSubclassification || filterUser || filterOwner || filterStatus !== "all" || filterChannel || filterCategory || filterDateFrom || filterDateTo) && (
                             <button
                                 onClick={() => {
                                     setSearchQuery("");
@@ -971,6 +991,7 @@ function ActivitiesContent() {
                                     setFilterOwner("");
                                     setFilterStatus("all");
                                     setFilterChannel("");
+                                    setFilterCategory("");
                                     setFilterDateFrom("");
                                     setFilterDateTo("");
                                 }}
@@ -1234,6 +1255,26 @@ function ActivitiesContent() {
                                             { value: "DIST_INT", label: "Dist Int", searchValue: "Distribución Internacional DIST_INT" },
                                             { value: "PROPIO", label: "Propio", searchValue: "Canal Propio PROPIO" },
                                         ]}
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Categoría de la oportunidad vinculada */}
+                            <div className="flex bg-slate-50 p-1 rounded-xl border border-slate-100 items-center shadow-sm">
+                                <div className="px-2 text-slate-400">
+                                    <Tag className="w-4 h-4" />
+                                </div>
+                                <div className="w-[210px]">
+                                    <SearchableSelect
+                                        compact
+                                        dataTestId="activities-category-filter"
+                                        value={filterCategory}
+                                        onChange={setFilterCategory}
+                                        placeholder="Categoría..."
+                                        searchPlaceholder="Buscar categoría..."
+                                        fallbackLabel={filterCategory || undefined}
+                                        triggerClassName="min-h-0 h-8 border-none bg-transparent px-1.5 py-0 text-sm font-semibold text-slate-600 focus:ring-0 shadow-none"
+                                        options={opportunityCategoryOptions}
                                     />
                                 </div>
                             </div>
