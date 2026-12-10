@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { mapOpportunityReportRow, OpportunityFlattenLookups, mapActivityReportRow, ActivityFlattenLookups, fetchAllInChunks, resolveExportScope, buildUserNameMap, collectActivityAssigneeIds, hydrateUserNameMap, USER_LOOKUP_CHUNK } from '@/lib/utils/informes';
+import { mapOpportunityReportRow, OpportunityFlattenLookups, mapActivityReportRow, ActivityFlattenLookups, fetchAllInChunks, resolveExportScope, buildUserNameMap, collectActivityAssigneeIds, hydrateUserNameMap, USER_LOOKUP_CHUNK, resolveOpportunityContactChannels, loadOpportunityContactLookups, CONTACT_LOOKUP_CHUNK, type ReportContactChannel } from '@/lib/utils/informes';
 
 describe('Exportación de Oportunidades a Excel', () => {
     const mockLookups: OpportunityFlattenLookups = {
@@ -346,7 +346,181 @@ describe('Lookup de asignados para el informe de oportunidades', () => {
         expect(src).not.toMatch(/header: 'FECHA ENTREGA'/);
         expect(src).toMatch(/CRM_HistorialModificaciones/);
     });
+
+    it('CORREO y CELULAR van justo después de CUENTA en el informe de oportunidades', () => {
+        const src = readFileSync(path.join(process.cwd(), 'app', 'informes', 'page.tsx'), 'utf8');
+        const nombre = src.indexOf("header: 'NOMBRE OPORTUNIDAD'");
+        const cuenta = src.indexOf("header: 'CUENTA'", nombre);
+        const correo = src.indexOf("header: 'CORREO'", nombre);
+        const celular = src.indexOf("header: 'CELULAR'", nombre);
+        const categorias = src.indexOf("header: 'CATEGORÍAS DE INTERÉS'", nombre);
+        expect(nombre).toBeGreaterThan(0);
+        expect(cuenta).toBeGreaterThan(nombre);
+        expect(correo).toBeGreaterThan(cuenta);
+        expect(celular).toBeGreaterThan(correo);
+        expect(categorias).toBeGreaterThan(celular);
+        expect(src).toMatch(/cuenta:CRM_Cuentas\([^)]*\bemail\b[^)]*\btelefono\b/);
+        expect(src).toMatch(/loadOpportunityContactLookups\(/);
+        expect(src).toMatch(/from\('CRM_Contactos'\)/);
+        expect(src).toMatch(/es_principal/);
+    });
 });
+
+describe('Correo y celular del informe de oportunidades', () => {
+    const contacto = (partial: Partial<ReportContactChannel> & Pick<ReportContactChannel, 'id'>): ReportContactChannel => ({
+        email: null,
+        telefono: null,
+        es_principal: false,
+        is_deleted: false,
+        account_id: 'acc-1',
+        ...partial
+    });
+
+    it('toma correo y celular del contacto ligado a la oportunidad (contactos_ids)', () => {
+        const lookups = {
+            byId: new Map([
+                ['c-1', contacto({ id: 'c-1', email: 'ana@cliente.com', telefono: '3001112233' })]
+            ]),
+            primaryByAccountId: new Map([
+                ['acc-1', contacto({ id: 'c-pri', email: 'principal@cuenta.com', telefono: '3000000000', es_principal: true })]
+            ])
+        };
+        const channels = resolveOpportunityContactChannels({
+            account_id: 'acc-1',
+            contactos_ids: ['c-1'],
+            cuenta: { email: 'cuenta@firma.com', telefono: '6041234567' }
+        }, lookups);
+        expect(channels).toEqual({ correo: 'ana@cliente.com', celular: '3001112233' });
+
+        const row = mapOpportunityReportRow({
+            id: 'opp-1',
+            account_id: 'acc-1',
+            contactos_ids: ['c-1'],
+            cuenta: { nombre: 'Cliente Uno', email: 'cuenta@firma.com', telefono: '6041234567' }
+        }, { ...mockLookups(), contactLookups: lookups });
+        expect(row.correo).toBe('ana@cliente.com');
+        expect(row.celular).toBe('3001112233');
+        expect(row.cuenta_nombre).toBe('Cliente Uno');
+    });
+
+    it('une varios contactos ligados y omite los borrados', () => {
+        const lookups = {
+            byId: new Map([
+                ['c-1', contacto({ id: 'c-1', email: 'ana@cliente.com', telefono: '3001112233' })],
+                ['c-2', contacto({ id: 'c-2', email: 'ana@cliente.com', telefono: '3019998877' })],
+                ['c-del', contacto({ id: 'c-del', email: 'borrado@cliente.com', telefono: '3000000001', is_deleted: true })]
+            ]),
+            primaryByAccountId: new Map()
+        };
+        expect(resolveOpportunityContactChannels({
+            contactos_ids: ['c-del', 'c-1', 'c-2']
+        }, lookups)).toEqual({
+            correo: 'ana@cliente.com',
+            celular: '3001112233, 3019998877'
+        });
+    });
+
+    it('si el contacto ligado no tiene correo, no lo rellena con el de la cuenta', () => {
+        const lookups = {
+            byId: new Map([
+                ['c-1', contacto({ id: 'c-1', email: '-', telefono: '3001112233' })]
+            ]),
+            primaryByAccountId: new Map()
+        };
+        expect(resolveOpportunityContactChannels({
+            account_id: 'acc-1',
+            contactos_ids: ['c-1'],
+            cuenta: { email: 'cuenta@firma.com', telefono: '6041234567' }
+        }, lookups)).toEqual({ correo: '', celular: '3001112233' });
+    });
+
+    it('sin contacto en la oportunidad usa el contacto principal de la cuenta y, si falta un dato, el de la cuenta', () => {
+        const lookups = {
+            byId: new Map(),
+            primaryByAccountId: new Map([
+                ['acc-1', contacto({ id: 'c-pri', email: 'principal@cuenta.com', telefono: '', es_principal: true })]
+            ])
+        };
+        expect(resolveOpportunityContactChannels({
+            account_id: 'acc-1',
+            contactos_ids: [],
+            cuenta: [{ email: 'cuenta@firma.com', telefono: '6041234567' }]
+        }, lookups)).toEqual({ correo: 'principal@cuenta.com', celular: '6041234567' });
+
+        expect(resolveOpportunityContactChannels({
+            account_id: 'acc-2',
+            contactos_ids: null,
+            cuenta: { email: 'solo-cuenta@firma.com', telefono: '-' }
+        }, { byId: new Map(), primaryByAccountId: new Map() })).toEqual({
+            correo: 'solo-cuenta@firma.com',
+            celular: ''
+        });
+    });
+
+    it('deja correo y celular en blanco si no hay contacto ni datos en la cuenta', () => {
+        expect(resolveOpportunityContactChannels({
+            account_id: 'acc-vacia',
+            contactos_ids: '{c-fantasma}',
+            cuenta: { email: null, telefono: null }
+        }, { byId: new Map(), primaryByAccountId: new Map() })).toEqual({ correo: '', celular: '' });
+    });
+
+    it('carga contactos por lotes y el principal solo cuando la oportunidad no tiene contacto usable', async () => {
+        const linked = Array.from({ length: 450 }, (_, i) => `c-${i}`);
+        const rows = [
+            ...linked.map((id, i) => ({ id: `opp-${i}`, account_id: 'acc-ligada', contactos_ids: [id] })),
+            { id: 'opp-sin', account_id: 'acc-sin', contactos_ids: [] },
+            { id: 'opp-borrada', account_id: 'acc-borrada', contactos_ids: ['c-borrada'] }
+        ];
+        const idCalls: string[][] = [];
+        const primaryCalls: string[][] = [];
+        const lookups = await loadOpportunityContactLookups(rows, {
+            fetchContactsByIds: async (ids) => {
+                idCalls.push(ids);
+                return ids.map((id) => contacto({
+                    id,
+                    email: `${id}@cliente.com`,
+                    telefono: '3000000000',
+                    is_deleted: id === 'c-borrada'
+                }));
+            },
+            fetchPrimaryContactsByAccountIds: async (accountIds) => {
+                primaryCalls.push(accountIds);
+                return accountIds.map((account_id) => contacto({
+                    id: `pri-${account_id}`,
+                    account_id,
+                    email: `${account_id}@cuenta.com`,
+                    telefono: '3110000000',
+                    es_principal: true
+                }));
+            }
+        });
+
+        expect(idCalls.length).toBe(Math.ceil(451 / CONTACT_LOOKUP_CHUNK));
+        expect(idCalls.every((chunk) => chunk.length > 0 && chunk.length <= CONTACT_LOOKUP_CHUNK)).toBe(true);
+        expect(idCalls.flat()).toEqual([...linked, 'c-borrada']);
+        expect(primaryCalls).toEqual([['acc-sin', 'acc-borrada']]);
+        expect(lookups.byId.get('c-0')?.email).toBe('c-0@cliente.com');
+        expect(lookups.primaryByAccountId.get('acc-sin')?.telefono).toBe('3110000000');
+        expect(lookups.primaryByAccountId.has('acc-ligada')).toBe(false);
+    });
+});
+
+function mockLookups(): OpportunityFlattenLookups {
+    return {
+        userMap: new Map([['u1', 'Juan Pérez']]),
+        segmentMap: new Map([[1, 'Construcción']]),
+        lossReasonMap: new Map([[1, 'Precio alto']]),
+        deptMap: new Map([[1, 'Antioquia']]),
+        cityMap: new Map([[1, 'Medellín']]),
+        canalMap: new Map([['C1', 'Canal Tradicional']]),
+        countryMap: new Map([
+            [1, 'Colombia'],
+            [2, 'Panamá'],
+            [3, 'Estados Unidos']
+        ])
+    };
+}
 
 describe('Exportación de Actividades a Excel', () => {
     const mockActivityLookups: ActivityFlattenLookups = {

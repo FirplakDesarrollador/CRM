@@ -413,6 +413,195 @@ export interface OpportunityFlattenLookups {
   cityMap: Map<number, string>;
   canalMap: Map<string, string>;
   countryMap: Map<number | string, string>;
+  contactLookups?: OpportunityContactLookups;
+}
+
+/**
+ * Contacto usado por el informe de oportunidades.
+ * En CRM_Contactos el celular está en `telefono` (no existe columna `celular`).
+ * El vínculo con la oportunidad es `CRM_Oportunidades.contactos_ids` (uuid[]).
+ */
+export interface ReportContactChannel {
+  id: string;
+  account_id?: string | null;
+  email?: string | null;
+  telefono?: string | null;
+  es_principal?: boolean | null;
+  is_deleted?: boolean | null;
+}
+
+export interface OpportunityContactLookups {
+  byId: Map<string, ReportContactChannel>;
+  primaryByAccountId: Map<string, ReportContactChannel>;
+}
+
+/** Mismo tamaño que el lookup de usuarios: un .in() por lote, nunca una consulta por fila. */
+export const CONTACT_LOOKUP_CHUNK = 200;
+
+function trimmedText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+}
+
+/** Vacío, "-" y "—" no son un correo ni un celular. */
+function channelValue(value: unknown): string {
+  const text = trimmedText(value);
+  if (!text || text === '-' || text === '—') return '';
+  return text;
+}
+
+function uniqueTexts(values: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    const text = value.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
+
+function joinedAccount(cuenta: unknown): { id?: unknown; email?: unknown; telefono?: unknown } | null {
+  if (!cuenta) return null;
+  const row = Array.isArray(cuenta) ? cuenta[0] : cuenta;
+  if (!row || typeof row !== 'object') return null;
+  return row as { id?: unknown; email?: unknown; telefono?: unknown };
+}
+
+function accountIdOf(item: { account_id?: unknown; cuenta?: unknown } | null | undefined): string {
+  return trimmedText(item?.account_id) || trimmedText(joinedAccount(item?.cuenta)?.id);
+}
+
+function isUsableContact(contact: ReportContactChannel | null | undefined): contact is ReportContactChannel {
+  return !!contact && contact.is_deleted !== true && trimmedText(contact.id).length > 0;
+}
+
+/** Ids de CRM_Contactos ligados a la oportunidad (`contactos_ids`), en el orden guardado. */
+export function contactIdsFromOpportunity(raw: unknown): string[] {
+  if (raw == null) return [];
+  if (Array.isArray(raw)) return uniqueTexts(raw.map((value) => trimmedText(value)));
+  if (typeof raw !== 'string') return [];
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '{}') return [];
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    return uniqueTexts(trimmed.slice(1, -1).split(',').map((part) => part.trim().replace(/^"|"$/g, '')));
+  }
+  return uniqueTexts([trimmed]);
+}
+
+/**
+ * Correo y celular de la fila del informe.
+ * 1. Contactos de `contactos_ids` (se omiten borrados; si hay varios se unen).
+ * 2. Si no hay contacto usable: el contacto principal de la cuenta (`es_principal`).
+ * 3. Si ese contacto no trae el dato: `email` / `telefono` de CRM_Cuentas.
+ * 4. Si tampoco: blanco.
+ * Un contacto ligado con el campo vacío no se reemplaza por el de la cuenta.
+ */
+export function resolveOpportunityContactChannels(
+  item: { account_id?: unknown; contactos_ids?: unknown; cuenta?: unknown } | null | undefined,
+  lookups?: OpportunityContactLookups
+): { correo: string; celular: string } {
+  const linked = contactIdsFromOpportunity(item?.contactos_ids)
+    .map((id) => lookups?.byId.get(id))
+    .filter(isUsableContact);
+
+  if (linked.length > 0) {
+    return {
+      correo: uniqueTexts(linked.map((contact) => channelValue(contact.email))).join(', '),
+      celular: uniqueTexts(linked.map((contact) => channelValue(contact.telefono))).join(', ')
+    };
+  }
+
+  const account = joinedAccount(item?.cuenta);
+  const primary = lookups?.primaryByAccountId.get(accountIdOf(item));
+  const primaryContact = isUsableContact(primary) ? primary : undefined;
+  return {
+    correo: channelValue(primaryContact?.email) || channelValue(account?.email),
+    celular: channelValue(primaryContact?.telefono) || channelValue(account?.telefono)
+  };
+}
+
+function collectLinkedContactIds(
+  rows: Array<{ contactos_ids?: unknown }> | null | undefined
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows || []) {
+    for (const id of contactIdsFromOpportunity(row?.contactos_ids)) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function accountIdsNeedingPrimaryContact(
+  rows: Array<{ account_id?: unknown; contactos_ids?: unknown; cuenta?: unknown }> | null | undefined,
+  byId: Map<string, ReportContactChannel>
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows || []) {
+    const usable = contactIdsFromOpportunity(row?.contactos_ids).some((id) => isUsableContact(byId.get(id)));
+    if (usable) continue;
+    const accountId = accountIdOf(row);
+    if (!accountId || seen.has(accountId)) continue;
+    seen.add(accountId);
+    ids.push(accountId);
+  }
+  return ids;
+}
+
+function rememberPrimaryContact(
+  map: Map<string, ReportContactChannel>,
+  contact: ReportContactChannel
+) {
+  if (!isUsableContact(contact)) return;
+  const accountId = trimmedText(contact.account_id);
+  if (!accountId) return;
+  const current = map.get(accountId);
+  if (!current) {
+    map.set(accountId, contact);
+    return;
+  }
+  const score = (row: ReportContactChannel) => (channelValue(row.email) ? 1 : 0) + (channelValue(row.telefono) ? 1 : 0);
+  if (score(contact) > score(current)) map.set(accountId, contact);
+}
+
+/**
+ * Trae en lotes los contactos del informe. El informe de oportunidades lee Supabase
+ * (con la sesión y el RLS del usuario), no Dexie. `LocalContact` ya guarda `email` y `telefono`.
+ */
+export async function loadOpportunityContactLookups(
+  rows: Array<{ account_id?: unknown; contactos_ids?: unknown; cuenta?: unknown }> | null | undefined,
+  fetchers: {
+    fetchContactsByIds: (ids: string[]) => Promise<ReportContactChannel[]>;
+    fetchPrimaryContactsByAccountIds: (accountIds: string[]) => Promise<ReportContactChannel[]>;
+  }
+): Promise<OpportunityContactLookups> {
+  const byId = new Map<string, ReportContactChannel>();
+  const contactIds = collectLinkedContactIds(rows);
+  for (let i = 0; i < contactIds.length; i += CONTACT_LOOKUP_CHUNK) {
+    const slice = contactIds.slice(i, i + CONTACT_LOOKUP_CHUNK);
+    const fetched = await fetchers.fetchContactsByIds(slice);
+    for (const row of fetched || []) {
+      const id = trimmedText(row?.id);
+      if (!id) continue;
+      byId.set(id, { ...row, id });
+    }
+  }
+
+  const primaryByAccountId = new Map<string, ReportContactChannel>();
+  const accountIds = accountIdsNeedingPrimaryContact(rows, byId);
+  for (let i = 0; i < accountIds.length; i += CONTACT_LOOKUP_CHUNK) {
+    const slice = accountIds.slice(i, i + CONTACT_LOOKUP_CHUNK);
+    const fetched = await fetchers.fetchPrimaryContactsByAccountIds(slice);
+    for (const row of fetched || []) rememberPrimaryContact(primaryByAccountId, row);
+  }
+
+  return { byId, primaryByAccountId };
 }
 
 export function formatActivityDate(rawDate: unknown): string {
@@ -588,9 +777,13 @@ export function mapOpportunityReportRow(
 
   const activityInfo = resolveOpportunityActivityInfo(item.actividades || item.actividad);
 
+  const channels = resolveOpportunityContactChannels(item, lookups.contactLookups);
+
   return {
     ...item,
     cuenta_nombre: cuentaObj?.nombre || '-',
+    correo: channels.correo,
+    celular: channels.celular,
     pais_nombre: paisId ? (lookups.countryMap.get(paisId) || lookups.countryMap.get(Number(paisId)) || lookups.countryMap.get(String(paisId)) || '-') : '-',
     fase_nombre: faseObj?.nombre || '-',
     vendedor_nombre: lookups.userMap.get(item.owner_user_id) || '-',

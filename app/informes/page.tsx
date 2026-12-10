@@ -5,7 +5,7 @@ import { getPhaseOutcomeByName, splitPhaseIdsByOutcome, type PhaseOutcome } from
 import { useCurrentUser } from '@/lib/hooks/useCurrentUser';
 import { useUsers } from '@/lib/hooks/useUsers';
 import { supabase } from '@/lib/supabase';
-import { downloadExcel, downloadCSV, downloadSopExcel, ExportColumn, SopRow, mapOpportunityReportRow, mapActivityReportRow, fetchAllInChunks, resolveExportScope, buildUserNameMap, collectActivityAssigneeIds, hydrateUserNameMap } from '@/lib/utils/informes';
+import { downloadExcel, downloadCSV, downloadSopExcel, ExportColumn, SopRow, mapOpportunityReportRow, mapActivityReportRow, fetchAllInChunks, resolveExportScope, buildUserNameMap, collectActivityAssigneeIds, hydrateUserNameMap, loadOpportunityContactLookups, type OpportunityContactLookups } from '@/lib/utils/informes';
 import { attachPrimerContactoMinutes, fetchPhaseChangeHistory } from '@/lib/primerContactoMinutes';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
@@ -719,11 +719,15 @@ export default function InformesPage() {
             selectStr = '*';
             columns = [];
             flattenFn = (item: any) => item;
+            let opportunityContactLookups: OpportunityContactLookups = {
+                byId: new Map(),
+                primaryByAccountId: new Map()
+            };
 
             if (selectedEntidad === 'oportunidades') {
                 selectStr = `
                     *,
-                    cuenta:CRM_Cuentas(nombre, canal_id, pais_id),
+                    cuenta:CRM_Cuentas(nombre, canal_id, pais_id, email, telefono),
                     fase:CRM_FasesOportunidad(nombre, canal_id),
                     segmento:CRM_Segmentos(nombre),
                     actividades:CRM_Actividades(id, user_id, fecha_inicio, fecha_fin, is_completed, created_at, is_deleted)
@@ -733,6 +737,8 @@ export default function InformesPage() {
                     { header: 'FECHA CREACIÓN', key: 'created_at', width: 20 },
                     { header: 'NOMBRE OPORTUNIDAD', key: 'nombre', width: 35 },
                     { header: 'CUENTA', key: 'cuenta_nombre', width: 35 },
+                    { header: 'CORREO', key: 'correo', width: 32 },
+                    { header: 'CELULAR', key: 'celular', width: 20 },
                     { header: 'CATEGORÍAS DE INTERÉS', key: 'categorias_interes', width: 30 },
                     { header: 'PAÍS', key: 'pais_nombre', width: 20 },
                     { header: 'CANAL', key: 'canal_nombre' },
@@ -763,7 +769,8 @@ export default function InformesPage() {
                     deptMap,
                     cityMap,
                     canalMap,
-                    countryMap
+                    countryMap,
+                    contactLookups: opportunityContactLookups
                 });
             } else if (selectedEntidad === 'cuentas') {
                 selectStr = '*';
@@ -1016,6 +1023,30 @@ export default function InformesPage() {
 
             let exportRows = data;
             if (selectedEntidad === 'oportunidades') {
+                // Correo/celular: contactos de contactos_ids en lotes; si no hay, el principal
+                // de la cuenta. La cuenta ya trae email y telefono en el join. Misma sesión/RLS.
+                setExportProgress('Cargando correos y celulares...');
+                opportunityContactLookups = await loadOpportunityContactLookups(data, {
+                    fetchContactsByIds: async (ids) => {
+                        const { data: rows, error } = await supabase
+                            .from('CRM_Contactos')
+                            .select('id, account_id, email, telefono, es_principal, is_deleted')
+                            .in('id', ids);
+                        if (error) throw error;
+                        return rows || [];
+                    },
+                    fetchPrimaryContactsByAccountIds: async (accountIds) => {
+                        const { data: rows, error } = await supabase
+                            .from('CRM_Contactos')
+                            .select('id, account_id, email, telefono, es_principal, is_deleted')
+                            .in('account_id', accountIds)
+                            .eq('es_principal', true)
+                            .eq('is_deleted', false);
+                        if (error) throw error;
+                        return rows || [];
+                    }
+                });
+
                 // Los asignados pueden ser otros asesores, no solo el usuario de la sesión.
                 // Se piden en lotes por id; el mapa ya trae el catálogo paginado.
                 await hydrateUserNameMap(userMap, collectActivityAssigneeIds(data), async (ids) => {
