@@ -11,6 +11,9 @@ export interface PdfItemRowData {
     descripcion: string;
     unitPrice: number;
     discountPct: number;
+    /** Precio unitario x cantidad, antes de descuento. */
+    lineGross: number;
+    /** Valor neto de la línea (después de descuento, sin IVA). */
     lineTotal: number;
 }
 
@@ -22,6 +25,74 @@ export interface PdfTotalsData {
     granTotal: number;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUsableReference(value: unknown): value is string {
+    if (typeof value !== 'string' && typeof value !== 'number') return false;
+    const v = String(value).trim();
+    if (!v || v.toUpperCase() === 'N/A' || v.toLowerCase() === 'null' || v.toLowerCase() === 'undefined') return false;
+    // Un UUID interno (producto_id) no es una referencia que el cliente pueda leer.
+    if (UUID_RE.test(v)) return false;
+    return true;
+}
+
+function isCodeSegment(segment: string): boolean {
+    return /^[A-Z0-9./]+$/i.test(segment) && /\d/.test(segment);
+}
+
+function escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Cuando la línea no tiene producto enlazado (producto_id nulo) el código suele venir
+ * escrito dentro de la descripción, al inicio ("VBAN13-0790-000-0100-COMBO ...",
+ * "BGCJDP04MB-SET ...") o al final ("... NEGRO MATE BGCJDP04MB").
+ * Devuelve el código y la descripción sin ese código para que no salga repetido.
+ */
+export function extractReferenceFromDescription(description: string): { referencia: string | null; descripcion: string } {
+    const text = (description || '').trim();
+    if (!text) return { referencia: null, descripcion: text };
+
+    // Prefijo: primer bloque sin espacios, separado por guiones.
+    const prefix = text.match(/^(\S+)([\s\S]*)$/);
+    if (prefix) {
+        const token = prefix[1];
+        const parts = token.split('-');
+        const codeParts: string[] = [];
+        for (const part of parts) {
+            if (isCodeSegment(part)) codeParts.push(part);
+            else break;
+        }
+        const code = codeParts.join('-');
+        if (codeParts.length > 0 && code.replace(/[^A-Z0-9]/gi, '').length >= 5) {
+            const remainderInToken = parts.slice(codeParts.length).join('-');
+            const rest = (remainderInToken + ' ' + prefix[2]).replace(/\s+/g, ' ').trim();
+            return { referencia: code, descripcion: rest || text };
+        }
+    }
+
+    // Sufijo: último bloque sin espacios.
+    const suffix = text.match(/^([\s\S]*\S)\s+(\S+)$/);
+    if (suffix) {
+        const token = suffix[2].replace(/[.,;:]+$/, '');
+        const parts = token.split('-');
+        if (parts.every(isCodeSegment) && token.replace(/[^A-Z0-9]/gi, '').length >= 5) {
+            return { referencia: token, descripcion: suffix[1].trim() };
+        }
+    }
+
+    return { referencia: null, descripcion: text };
+}
+
+function stripReference(description: string, referencia: string): string {
+    const ref = escapeRegExp(referencia.trim());
+    let text = description.trim();
+    text = text.replace(new RegExp('^' + ref + '\\s*[-–:]?\\s*', 'i'), '');
+    text = text.replace(new RegExp('\\s+' + ref + '\\s*$', 'i'), '');
+    return text.trim() || description.trim();
+}
+
 export function calculatePdfItemRow(item: any): PdfItemRowData {
     const qty = Number(item?.cantidad) || 1;
     const discountPct = Number(item?.discount_pct) || 0;
@@ -29,13 +100,31 @@ export function calculatePdfItemRow(item: any): PdfItemRowData {
     const lineTotal = item?.subtotal !== undefined && item?.subtotal !== null
         ? Number(item.subtotal)
         : unitPrice * qty * (1 - discountPct / 100);
+    const lineGross = unitPrice * qty;
+
+    const rawDescription = String(item?.descripcion_linea || 'Artículo').trim();
+    let referencia = '';
+    let descripcion = rawDescription;
+
+    if (isUsableReference(item?.numero_articulo)) {
+        referencia = String(item.numero_articulo).trim();
+        descripcion = stripReference(rawDescription, referencia);
+    } else if (isUsableReference(item?.producto_id)) {
+        referencia = String(item.producto_id).trim();
+        descripcion = stripReference(rawDescription, referencia);
+    } else {
+        const extracted = extractReferenceFromDescription(rawDescription);
+        referencia = extracted.referencia || 'N/A';
+        descripcion = extracted.descripcion;
+    }
 
     return {
-        referencia: item?.numero_articulo || item?.producto_id || 'N/A',
+        referencia,
         cantidad: qty.toString(),
-        descripcion: item?.descripcion_linea || 'Artículo',
+        descripcion,
         unitPrice,
         discountPct,
+        lineGross,
         lineTotal,
     };
 }
@@ -382,14 +471,15 @@ export async function buildQuotePdfDoc(
         maximumFractionDigits: 0,
     });
 
-    const tableData = items.map((item, idx) => {
-        const row = calculatePdfItemRow(item);
+    const lineRows = items.map((item) => calculatePdfItemRow(item));
+    const tableData = lineRows.map((row, idx) => {
         return [
             (idx + 1).toString(),
             row.referencia,
-            row.cantidad,
             row.descripcion,
+            row.cantidad,
             currencyFormatter.format(row.unitPrice),
+            currencyFormatter.format(row.lineGross),
             row.discountPct > 0 ? `${row.discountPct}%` : '0%',
             currencyFormatter.format(row.lineTotal),
         ];
@@ -397,16 +487,28 @@ export async function buildQuotePdfDoc(
 
     autoTable(doc, {
         startY: y,
-        head: [['#', 'REFERENCIA SAP', 'CANT.', 'DESCRIPCIÓN DEL PRODUCTO', 'PRECIO UNIT.', 'DTO', 'VALOR TOTAL']],
+        head: [['#', 'REFERENCIA', 'DESCRIPCIÓN DEL PRODUCTO', 'CANT.', 'PRECIO UNIT.', 'SUBTOTAL BRUTO', 'DTO %', 'VALOR TOTAL']],
         body: tableData,
+        foot: items.length > 0 ? [[
+            '',
+            '',
+            'TOTAL LÍNEAS (SIN IVA)',
+            '',
+            '',
+            currencyFormatter.format(lineRows.reduce((acc, row) => acc + row.lineGross, 0)),
+            '',
+            currencyFormatter.format(lineRows.reduce((acc, row) => acc + row.lineTotal, 0)),
+        ]] : undefined,
+        showFoot: 'lastPage',
         theme: 'striped',
         headStyles: {
             fillColor: primaryNavy,
             textColor: [255, 255, 255],
             fontStyle: 'bold',
-            fontSize: 7.5,
+            fontSize: 7,
             cellPadding: 4,
-            halign: 'left',
+            halign: 'center',
+            valign: 'middle',
         },
         bodyStyles: {
             fontSize: 7.5,
@@ -414,18 +516,42 @@ export async function buildQuotePdfDoc(
             textColor: textDark,
             lineColor: borderLight,
             lineWidth: 0.5,
+            valign: 'middle',
+        },
+        footStyles: {
+            fillColor: bgHeader,
+            textColor: primaryNavy,
+            fontStyle: 'bold',
+            fontSize: 7.5,
+            cellPadding: 3.5,
+            lineColor: borderLight,
+            lineWidth: 0.5,
         },
         alternateRowStyles: {
             fillColor: [250, 252, 255],
         },
         columnStyles: {
-            0: { cellWidth: 20, halign: 'center', textColor: textMuted },
-            1: { cellWidth: 95, fontStyle: 'bold', textColor: primaryNavy },
-            2: { cellWidth: 32, halign: 'center', fontStyle: 'bold' },
-            3: { cellWidth: 'auto' },
-            4: { cellWidth: 72, halign: 'right' },
-            5: { cellWidth: 30, halign: 'center' },
-            6: { cellWidth: 75, halign: 'right', fontStyle: 'bold', textColor: primaryNavy },
+            0: { cellWidth: 16, halign: 'center', textColor: textMuted },
+            1: { cellWidth: 92, fontStyle: 'bold', textColor: primaryNavy },
+            2: { cellWidth: 'auto' },
+            3: { cellWidth: 30, halign: 'center', fontStyle: 'bold' },
+            4: { cellWidth: 60, halign: 'right' },
+            5: { cellWidth: 66, halign: 'right' },
+            6: { cellWidth: 32, halign: 'center' },
+            7: { cellWidth: 66, halign: 'right', fontStyle: 'bold', textColor: primaryNavy },
+        },
+        didParseCell: (data) => {
+            // Alinear a la derecha los encabezados de las columnas de valores.
+            if (data.section === 'head' && [4, 5, 7].includes(data.column.index)) {
+                data.cell.styles.halign = 'right';
+            }
+            if (data.section === 'head' && data.column.index === 2) {
+                data.cell.styles.halign = 'left';
+            }
+            if (data.section === 'foot') {
+                if (data.column.index === 2) data.cell.styles.halign = 'right';
+                if ([5, 7].includes(data.column.index)) data.cell.styles.halign = 'right';
+            }
         },
         styles: {
             overflow: 'linebreak',
@@ -439,8 +565,10 @@ export async function buildQuotePdfDoc(
     // 5. SECCIÓN DE TOTALES Y PAGO
     // ─────────────────────────────────────────────────────────────
     const { subtotalBruto, descuentoTotal, subtotal, iva, granTotal } = calculatePdfTotals(items, quote);
-    const hasDiscount = descuentoTotal > 0;
-    const boxH = hasDiscount ? 74 : 58;
+    // El resumen siempre muestra el desglose bruto -> descuentos -> neto para que
+    // coincida con las columnas de la tabla, haya o no descuento.
+    const hasDiscount = true;
+    const boxH = 74;
 
     // Caja Bancaria (Izquierda)
     const bankBoxW = 310;
@@ -483,7 +611,7 @@ export async function buildQuotePdfDoc(
         doc.setFontSize(7);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(...textMuted);
-        doc.text('SUBTOTAL (SIN IVA)', totalsX + 8, finalY + 12);
+        doc.text('SUBTOTAL BRUTO (SIN IVA)', totalsX + 8, finalY + 12);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(...textDark);
         doc.text(`${isUSD ? 'USD $' : '$'} ${currencyFormatter.format(subtotalBruto)}`, totalsX + totalsW - 8, finalY + 12, { align: 'right' });
@@ -492,8 +620,8 @@ export async function buildQuotePdfDoc(
         doc.setFontSize(7);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(22, 163, 74); // Verde oscuro #16A34A
-        doc.text('DESCUENTO COMERCIAL', totalsX + 8, finalY + 23);
-        doc.text(`-${isUSD ? 'USD $' : '$'} ${currencyFormatter.format(descuentoTotal)}`, totalsX + totalsW - 8, finalY + 23, { align: 'right' });
+        doc.text('DESCUENTOS', totalsX + 8, finalY + 23);
+        doc.text(`${descuentoTotal > 0 ? '-' : ''}${isUSD ? 'USD $' : '$'} ${currencyFormatter.format(descuentoTotal)}`, totalsX + totalsW - 8, finalY + 23, { align: 'right' });
 
         // Fila 3: Subtotal Neto sin IVA
         doc.setFontSize(7);
