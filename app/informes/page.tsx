@@ -749,7 +749,7 @@ export default function InformesPage() {
                     { header: 'MONEDA', key: 'currency_id', width: 10 },
                     { header: 'PROBABILIDAD (%)', key: 'probabilidad', width: 15 },
                     { header: 'FECHA ESTIMADA', key: 'fecha_estimada', width: 18 },
-                    // Minutos hábiles hasta Primer contacto o una fase posterior. "-" si el historial no tiene esa llegada.
+                    // Minutos hábiles hasta salir de Primer contacto (fase inicial) o hasta llegar a ella si nació sin fase. "-" si el historial no da ese momento y no hay ans_vtiger_min.
                     { header: 'MIN. A PRIMER CONTACTO', key: 'min_primer_contacto', width: 24 },
                     { header: 'FECHA ACTIVIDAD', key: 'fecha_actividad', width: 20 },
                     { header: 'ESTADO ACTIVIDAD', key: 'estado_actividad', width: 18 },
