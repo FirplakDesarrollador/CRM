@@ -1,20 +1,29 @@
 /**
- * Minutos hábiles entre la creación de una oportunidad y la primera vez que
- * llegó a la fase "Primer contacto" o a una fase posterior del mismo canal.
+ * Minutos hábiles entre la creación de una oportunidad y el primer contacto
+ * medible en el historial de fases del CRM.
+ *
+ * En canales cuya fase "Primer contacto" es la inicial (PROPIO, FERIA), el
+ * ANS es el tiempo hasta la PRIMERA SALIDA de esa fase de prospecto hacia
+ * cualquier otra. Si la oportunidad nació sin fase y el historial registra
+ * la llegada a Primer contacto o a una posterior, se sigue usando esa llegada:
+ * equivale a salir del prospecto vacío.
  *
  * Si el historial no da ese momento, se usa CRM_Oportunidades.ans_vtiger_min
  * (ANS que la oportunidad tenía en Vtiger). Los cierres masivos con fase
  * anterior vacía se ignoran porque no son la llegada a Primer contacto.
  *
- * Fuente del momento de llegada: CRM_HistorialModificaciones
+ * Fuente: CRM_HistorialModificaciones
  * (entity_type = 'OPORTUNIDAD', field_name = 'fase_id'). El trigger
  * trg_audit_opportunity_changes escribe new_value / old_value con el nombre
  * de CRM_FasesOportunidad (o el id en texto si la fase ya no existe) y
  * changed_at. Solo corre en UPDATE, así que la fase inicial del INSERT
- * no queda registrada. Si el primer cambio ya parte de Primer contacto
- * o de una fase posterior, la hora de llegada no está en el historial y
- * el informe muestra "-". No se usa _sync_metadata.fase_id: ese valor es
+ * no queda registrada. No se usa _sync_metadata.fase_id: ese valor es
  * solo el último cambio de fase, no el primero.
+ *
+ * El historial de fases empieza el 2026-10-23 09:09:41 America/Bogota.
+ * Si la oportunidad es anterior, un primer cambio que ya sale de Primer
+ * contacto no prueba cuándo dejó el prospecto: pudo vivir en esa fase
+ * sin auditoría. En ese caso se conserva el fallback a ans_vtiger_min.
  *
  * "En o después de Primer contacto": orden de CRM_FasesOportunidad del canal
  * de la cuenta (si falta, el de la fase actual) mayor o igual al orden de la
@@ -26,6 +35,9 @@
  * Sábado, domingo y lo que queda fuera de la ventana suman 0.
  * El resultado es minutos enteros, truncados.
  */
+
+/** Primer changed_at de fase en CRM_HistorialModificaciones. */
+export const PHASE_HISTORY_START_MS = Date.parse('2026-10-23T09:09:41.797421-05:00');
 
 const BOGOTA_OFFSET_MS = 5 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -168,15 +180,31 @@ function rankPhaseValue(value: string | null | undefined, phases: PipelinePhase[
     return null;
 }
 
+function createdAtMs(createdAt: unknown): number | null {
+    if (createdAt === null || createdAt === undefined || createdAt === '') return null;
+    const ms = new Date(String(createdAt)).getTime();
+    return Number.isFinite(ms) ? ms : null;
+}
+
+function historyCoversCreation(createdAt: unknown): boolean {
+    const ms = createdAtMs(createdAt);
+    return ms !== null && ms >= PHASE_HISTORY_START_MS;
+}
+
 /**
- * Primer changed_at en el que la fase nueva queda en o después de Primer contacto.
- * Devuelve null si el canal no tiene esa fase, si ningún cambio la alcanza,
- * o si el historial ya arranca estando ahí (la llegada no quedó registrada).
+ * Momento del ANS según el historial de fases.
+ * 1. Llegada a Primer contacto o a una fase posterior, si el cambio viene de
+ *    una fase anterior o de fase vacía. Conserva los casos que ya tenían valor.
+ * 2. Si la oportunidad nació con el historial ya activo y el primer cambio
+ *    sale de Primer contacto hacia otra fase, esa salida es el ANS.
+ * Devuelve null si el canal no tiene esa fase, si el historial ya arranca
+ * después de Primer contacto, o si la salida no es reconstruible.
  */
 export function firstPrimerContactoReachedAt(
     canalId: string | null | undefined,
     phases: PipelinePhase[],
-    changes: PhaseChangeRow[]
+    changes: PhaseChangeRow[],
+    createdAt?: unknown
 ): string | null {
     if (!canalId) return null;
     const inChannel = channelPhases(phases, String(canalId));
@@ -194,12 +222,26 @@ export function firstPrimerContactoReachedAt(
             return String(a.id ?? '').localeCompare(String(b.id ?? ''));
         });
 
+    const canUseProspectExit = historyCoversCreation(createdAt);
+
     for (const change of ordered) {
-        const nextRank = rankPhaseValue(change.new_value, inChannel);
-        if (nextRank === null || nextRank < threshold) continue;
         const previousRank = rankPhaseValue(change.old_value, inChannel);
-        if (previousRank !== null && previousRank >= threshold) return null;
-        return change.changed_at as string;
+        const nextRank = rankPhaseValue(change.new_value, inChannel);
+
+        if (nextRank !== null && nextRank >= threshold && (previousRank === null || previousRank < threshold)) {
+            return change.changed_at as string;
+        }
+
+        if (previousRank !== null && previousRank > threshold) return null;
+
+        if (
+            canUseProspectExit
+            && previousRank === threshold
+            && nextRank !== null
+            && nextRank !== threshold
+        ) {
+            return change.changed_at as string;
+        }
     }
     return null;
 }
@@ -270,7 +312,8 @@ export function attachPrimerContactoMinutes<T extends {
         const reachedAt = firstPrimerContactoReachedAt(
             channelIdOf(opportunity, phases),
             phases,
-            changes
+            changes,
+            opportunity.created_at
         );
         let label = minutesToPrimerContactoLabel(opportunity.created_at, reachedAt);
         // Sin ANS por historial: usar el ANS que tenía la oportunidad en Vtiger, si existe.
