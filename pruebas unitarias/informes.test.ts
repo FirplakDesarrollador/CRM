@@ -649,3 +649,36 @@ describe('Alcance de Exportación por Rol (resolveExportScope)', () => {
         expect(resolveExportScope(false, '', undefined)).toBe('');
     });
 });
+
+describe('Columna "URL origen" del informe de Oportunidades', () => {
+    const lookups: OpportunityFlattenLookups = {
+        userMap: new Map(),
+        segmentMap: new Map(),
+        lossReasonMap: new Map(),
+        deptMap: new Map(),
+        cityMap: new Map(),
+        canalMap: new Map(),
+        countryMap: new Map()
+    };
+
+    it('expone la url_origen de la oportunidad', () => {
+        const row = mapOpportunityReportRow({ url_origen: 'https://www.google.com/' }, lookups);
+        expect(row.url_origen_informe).toBe('https://www.google.com/');
+    });
+
+    it('queda vacía cuando no hay dato', () => {
+        expect(mapOpportunityReportRow({ url_origen: null }, lookups).url_origen_informe).toBe('');
+        expect(mapOpportunityReportRow({}, lookups).url_origen_informe).toBe('');
+        expect(mapOpportunityReportRow({ url_origen: '   ' }, lookups).url_origen_informe).toBe('');
+    });
+
+    it('la columna "URL origen" es la última del informe de oportunidades', () => {
+        const page = readFileSync(path.resolve(__dirname, '../app/informes/page.tsx'), 'utf8');
+        const start = page.indexOf("if (selectedEntidad === 'oportunidades') {", page.indexOf('let opportunityContactLookups'));
+        const end = page.indexOf("} else if (selectedEntidad === 'cuentas')", start);
+        const block = page.slice(start, end);
+        const headers = [...block.matchAll(/\{ header: '([^']+)', key: '([^']+)'/g)].map(m => [m[1], m[2]]);
+        expect(headers.at(-1)).toEqual(['URL origen', 'url_origen_informe']);
+        expect(headers.at(-2)?.[0]).toBe('CREADO POR');
+    });
+});

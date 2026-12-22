@@ -806,7 +806,10 @@ export function mapOpportunityReportRow(
     // Lo calcula attachPrimerContactoMinutes antes de aplanar. 0 es un valor válido.
     min_primer_contacto: item.min_primer_contacto ?? '-',
     // Fecha real de cierre: solo para Cerrada Ganada / Cerrada Perdida
-    fecha_cierre: resolveOpportunityCloseDate(item) || '-'
+    fecha_cierre: resolveOpportunityCloseDate(item) || '-',
+    // URL de origen para el informe de oportunidades. Se usa una clave propia para no
+    // alterar url_origen; si no hay dato (null, vacío o espacios) la celda queda vacía.
+    url_origen_informe: typeof item.url_origen === 'string' ? item.url_origen.trim() : (item.url_origen ?? '')
   };
 }
 

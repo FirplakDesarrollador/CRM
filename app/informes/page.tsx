@@ -760,7 +760,9 @@ export default function InformesPage() {
                     { header: 'CIUDAD', key: 'ciudad_nombre', width: 20 },
                     { header: 'RAZÓN PÉRDIDA', key: 'razon_perdida_label', width: 30 },
                     { header: 'COMENTARIOS PÉRDIDA', key: 'comentarios_perdida', width: 40 },
-                    { header: 'CREADO POR', key: 'creador_nombre', width: 25 }
+                    { header: 'CREADO POR', key: 'creador_nombre', width: 25 },
+                    // URL de origen del lead (CRM_Oportunidades.url_origen). Vacía si no hay dato.
+                    { header: 'URL origen', key: 'url_origen_informe', width: 60 }
                 ];
                 flattenFn = (item: any) => mapOpportunityReportRow(item, {
                     userMap,
