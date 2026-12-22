@@ -14,6 +14,7 @@ const PROPIO: PipelinePhase[] = [
     { id: 117, nombre: 'Presentación de propuesta', orden: 2, canal_id: 'PROPIO' },
     { id: 118, nombre: 'Negociación final', orden: 4, canal_id: 'PROPIO' },
     { id: 119, nombre: 'Cerrada ganada', orden: 6, canal_id: 'PROPIO' },
+    { id: 122, nombre: 'Cerrada Perdida', orden: 7, canal_id: 'PROPIO' },
 ];
 
 const OBRAS: PipelinePhase[] = [
@@ -174,5 +175,57 @@ describe('Carga del historial de fases', () => {
         expect(map.get('opp-0')).toHaveLength(1000);
         expect(map.get('opp-1')).toHaveLength(1);
         expect(calls.some((call) => call.ids.length === 1 && ids.length > 1)).toBe(false);
+    });
+});
+
+describe('ANS de Vtiger y cierres masivos', () => {
+    const propio = { id: 'a', created_at: '2026-06-01T08:00:00-05:00', cuenta: { canal_id: 'PROPIO' } };
+
+    it('usa ans_vtiger_min cuando el historial no tiene la llegada', () => {
+        const [row] = attachPrimerContactoMinutes(
+            [{ ...propio, ans_vtiger_min: 37 }],
+            new Map(),
+            PROPIO
+        );
+        expect(row.min_primer_contacto).toBe(37);
+    });
+
+    it('deja "-" si no hay historial ni ANS de Vtiger', () => {
+        const [row] = attachPrimerContactoMinutes([{ ...propio, ans_vtiger_min: null }], new Map(), PROPIO);
+        expect(row.min_primer_contacto).toBe('-');
+    });
+
+    it('el ANS calculado por historial manda sobre el de Vtiger', () => {
+        const history = new Map<string, PhaseChangeRow[]>([[
+            'a',
+            [{ id: '1', entity_id: 'a', old_value: null, new_value: 'Primer contacto', changed_at: '2026-06-01T09:00:00-05:00' }],
+        ]]);
+        const [row] = attachPrimerContactoMinutes([{ ...propio, ans_vtiger_min: 999 }], history, PROPIO);
+        expect(row.min_primer_contacto).toBe(60);
+    });
+
+    it('ignora el cierre masivo del 17-nov-2026 09:18 y usa el ANS de Vtiger', () => {
+        const history = new Map<string, PhaseChangeRow[]>([[
+            'a',
+            [{ id: '1', entity_id: 'a', old_value: null, new_value: 'Cerrada Perdida', changed_at: '2026-11-17T09:18:28-05:00' }],
+        ]]);
+        const [conVtiger] = attachPrimerContactoMinutes([{ ...propio, ans_vtiger_min: 12 }], history, PROPIO);
+        expect(conVtiger.min_primer_contacto).toBe(12);
+        const [sinVtiger] = attachPrimerContactoMinutes([{ ...propio }], history, PROPIO);
+        expect(sinVtiger.min_primer_contacto).toBe('-');
+    });
+
+    it('un cierre normal con fase anterior vacía sigue contando', () => {
+        const history = new Map<string, PhaseChangeRow[]>([[
+            'a',
+            [{ id: '1', entity_id: 'a', old_value: null, new_value: 'Cerrada Perdida', changed_at: '2026-06-01T10:00:00-05:00' }],
+        ]]);
+        const [row] = attachPrimerContactoMinutes([{ ...propio, ans_vtiger_min: 999 }], history, PROPIO);
+        expect(row.min_primer_contacto).toBe(120);
+    });
+
+    it('acepta 0 como ANS de Vtiger válido', () => {
+        const [row] = attachPrimerContactoMinutes([{ ...propio, ans_vtiger_min: 0 }], new Map(), PROPIO);
+        expect(row.min_primer_contacto).toBe(0);
     });
 });

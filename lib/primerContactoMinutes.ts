@@ -2,6 +2,10 @@
  * Minutos hábiles entre la creación de una oportunidad y la primera vez que
  * llegó a la fase "Primer contacto" o a una fase posterior del mismo canal.
  *
+ * Si el historial no da ese momento, se usa CRM_Oportunidades.ans_vtiger_min
+ * (ANS que la oportunidad tenía en Vtiger). Los cierres masivos con fase
+ * anterior vacía se ignoran porque no son la llegada a Primer contacto.
+ *
  * Fuente del momento de llegada: CRM_HistorialModificaciones
  * (entity_type = 'OPORTUNIDAD', field_name = 'fase_id'). El trigger
  * trg_audit_opportunity_changes escribe new_value / old_value con el nombre
@@ -200,6 +204,34 @@ export function firstPrimerContactoReachedAt(
     return null;
 }
 
+/**
+ * Cierres masivos que dejaron la fase anterior vacía (old_value null) y la nueva
+ * en "Cerrada Perdida": 17-nov-2026 09:18 y 04-dic-2026 12:27 (hora Colombia).
+ * No son la llegada a Primer contacto; si se toman como tal, el informe muestra
+ * miles de minutos falsos en oportunidades viejas.
+ */
+const BULK_LOSS_WINDOWS: Array<[number, number]> = [
+    [Date.parse('2026-11-17T09:18:00-05:00'), Date.parse('2026-11-17T09:19:00-05:00')],
+    [Date.parse('2026-12-04T12:27:00-05:00'), Date.parse('2026-12-04T12:28:00-05:00')],
+];
+
+export function isBulkLossPhaseChange(change: PhaseChangeRow): boolean {
+    if (!change?.changed_at) return false;
+    const oldEmpty = change.old_value === null || change.old_value === undefined || String(change.old_value).trim() === '';
+    if (!oldEmpty) return false;
+    if (normalizePhaseName(String(change.new_value ?? '')) !== 'cerrada perdida') return false;
+    const t = new Date(change.changed_at).getTime();
+    return BULK_LOSS_WINDOWS.some(([from, to]) => t >= from && t < to);
+}
+
+/** ANS de Vtiger guardado en CRM_Oportunidades.ans_vtiger_min, o null si no hay. */
+export function vtigerAnsMinutes(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.trunc(n);
+}
+
 export function minutesToPrimerContactoLabel(createdAt: unknown, reachedAt: string | null): number | '-' {
     if (!reachedAt) return '-';
     const start = new Date(String(createdAt ?? ''));
@@ -234,14 +266,21 @@ export function attachPrimerContactoMinutes<T extends {
 ): Array<T & { min_primer_contacto: number | '-' }> {
     return opportunities.map((opportunity) => {
         const id = opportunity.id ? String(opportunity.id) : '';
+        const changes = (id ? (history.get(id) ?? []) : []).filter((change) => !isBulkLossPhaseChange(change));
         const reachedAt = firstPrimerContactoReachedAt(
             channelIdOf(opportunity, phases),
             phases,
-            id ? (history.get(id) ?? []) : []
+            changes
         );
+        let label = minutesToPrimerContactoLabel(opportunity.created_at, reachedAt);
+        // Sin ANS por historial: usar el ANS que tenía la oportunidad en Vtiger, si existe.
+        if (label === '-') {
+            const vtiger = vtigerAnsMinutes((opportunity as { ans_vtiger_min?: unknown }).ans_vtiger_min);
+            if (vtiger !== null) label = vtiger;
+        }
         return {
             ...opportunity,
-            min_primer_contacto: minutesToPrimerContactoLabel(opportunity.created_at, reachedAt),
+            min_primer_contacto: label,
         };
     });
 }
