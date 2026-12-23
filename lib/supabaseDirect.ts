@@ -64,7 +64,7 @@ export const TABLE_COLUMNS: Record<DirectEntityTable, ReadonlySet<string>> = {
         'origen_oportunidad', 'url_origen', 'fuente_conversion', 'pais_id', 'razon_perdida',
         'comentarios_perdida', 'comentarios', 'direccion_entrega', 'categoria_oportunidad',
         'contactos_ids', 'clientes_atendidos', 'fecha_entrega', 'setter', 'categoria',
-        'subcategoria', 'Handsoff',
+        'subcategoria', 'Handsoff', 'reasignar_a_tienda', 'tienda_reasignada',
     ]),
     CRM_Oportunidades_Colaboradores: new Set([
         'id', 'oportunidad_id', 'usuario_id', 'porcentaje', 'rol', 'created_at', 'created_by',

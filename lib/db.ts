@@ -328,6 +328,8 @@ export interface LocalOportunidad {
     contactos_ids?: string[] | null;
     clientes_atendidos?: number | null;
     setter?: 'CO' | 'REC' | string | null;
+    reasignar_a_tienda?: boolean | null;
+    tienda_reasignada?: string | null;
 }
 
 export class CRMFirplakDB extends Dexie {

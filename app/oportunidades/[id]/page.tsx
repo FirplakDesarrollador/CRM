@@ -43,6 +43,8 @@ import { MultiSelect } from "@/components/ui/MultiSelect";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { OPPORTUNITY_CATEGORIES, parseOpportunityCategories, formatOpportunityCategories } from "@/lib/opportunityCategories";
 import { isB2COpportunity, userHasB2CAccess } from "@/lib/b2c";
+import { StoreReassignCard } from "@/components/oportunidades/StoreReassignCard";
+import type { StoreReassignChanges } from "@/lib/storeReassign";
 import { AccountModal } from "@/components/cuentas/AccountModal";
 import { AccountNivelBadge } from "@/components/cuentas/AccountNivelBadge";
 import { EntityAuditHistoryTab } from "@/components/shared/EntityAuditHistoryTab";
@@ -474,6 +476,20 @@ function SummaryTab({ opportunity }: { opportunity: any }) {
         } finally {
             setIsSavingSetter(false);
         }
+    };
+
+    // Primero el servidor: updateOpportunity no avisa si Supabase rechaza el cambio, y aquí
+    // el asesor creería que entregó un lead que sigue a su nombre.
+    const handleStoreReassign = async (changes: StoreReassignChanges) => {
+        const saved = { ...changes, updated_at: new Date().toISOString(), updated_by: user?.id };
+        const { error } = await supabase
+            .from('CRM_Oportunidades')
+            .update(saved)
+            .eq('id', opportunity.id)
+            .select('id')
+            .single();
+        if (error) throw error;
+        await db.opportunities.update(opportunity.id, saved);
     };
 
 
@@ -1270,6 +1286,9 @@ function SummaryTab({ opportunity }: { opportunity: any }) {
                             Ver detalles en Cuentas <ChevronRight className="w-4 h-4" />
                         </button>
                     </div>
+
+                    {/* Reasignar a tienda (solo asesores de e-commerce) */}
+                    <StoreReassignCard opportunity={opportunity} user={user} onSave={handleStoreReassign} />
 
                     {/* Comentarios y Pérdida Card */}
                     <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:border-blue-300 transition-all space-y-4" data-testid="comentarios-card">
