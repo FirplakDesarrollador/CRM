@@ -420,8 +420,8 @@ function AccountsContent() {
                                     
                                     <div className="flex items-center gap-1.5">
                                         <div className="flex items-center gap-1 text-[10px] text-slate-600 max-w-[100px] bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
-                                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
-                                            <span className="truncate" title={acc.owner_name || "Sin asignar"}>{acc.owner_name || "Sin asignar"}</span>
+                                            {acc.owner_name?.trim() ? <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span> : null}
+                                            <span className="truncate" title={acc.owner_name?.trim() || "—"}>{acc.owner_name?.trim() || "—"}</span>
                                         </div>
                                         {isAdmin && (
                                             <div className="flex gap-1 shrink-0">
