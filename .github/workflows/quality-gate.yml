@@ -52,7 +52,8 @@ concurrency:
 jobs:
   quality-gate:
     name: npm run qa:gate
-    runs-on: ubuntu-latest
+    # ubuntu-latest ya es Ubuntu 26.04; Playwright 1.58.2 no instala Chromium ahi.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
