@@ -911,6 +911,11 @@ export default function InformesPage() {
 
             let query = supabase.from(entidadDef.table).select(selectStr);
 
+            // Borrado lógico de CRM_Oportunidades: el informe de Oportunidades (Excel/CSV y el conteo de descarga) solo incluye filas vivas.
+            if (selectedEntidad === 'oportunidades') {
+                query = query.eq('is_deleted', false);
+            }
+
             if (dateFrom) {
                 const startISO = toBogotaStartOfDayISO(dateFrom);
                 if (startISO) query = query.gte('created_at', startISO);

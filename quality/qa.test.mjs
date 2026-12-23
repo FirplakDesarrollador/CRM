@@ -122,6 +122,15 @@ test('CI invoca el mismo gate local', async () => {
   assert.match(ci, /run:\s*npm run qa:gate/);
 });
 
+test('CI instala Chromium en Ubuntu 24.04 mientras Playwright siga en 1.58', async () => {
+  const ci = await readFile(path.join(root, '.github', 'workflows', 'quality-gate.yml'), 'utf8');
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  assert.match(String(pkg.devDependencies['@playwright/test']), /1\.58/);
+  // ubuntu-latest ya es 26.04; Playwright 1.58.2 no instala Chromium ahi.
+  assert.match(ci, /runs-on:\s*ubuntu-24\.04/);
+  assert.doesNotMatch(ci, /runs-on:\s*ubuntu-latest/);
+});
+
 test('documentacion y registro de etapas no divergen', async () => {
   const docs = (await readFile(path.join(root, 'docs', 'quality', 'procedure-registry.md'), 'utf8')).replaceAll('\r\n', '\n');
   assert.ok(docs.includes(renderRegistryMarkdown()));

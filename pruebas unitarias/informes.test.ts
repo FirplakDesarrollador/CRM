@@ -682,3 +682,17 @@ describe('Columna "URL origen" del informe de Oportunidades', () => {
         expect(headers.at(-2)?.[0]).toBe('CREADO POR');
     });
 });
+
+describe('Informe de Oportunidades excluye oportunidades eliminadas', () => {
+    it('la consulta de oportunidades filtra is_deleted y sigue paginando en lotes de 1000', () => {
+        const page = readFileSync(path.resolve(__dirname, '../app/informes/page.tsx'), 'utf8');
+        const queryStart = page.indexOf('let query = supabase.from(entidadDef.table).select(selectStr);');
+        const fetchStart = page.indexOf('const data = await fetchAllInChunks(query, 1000', queryStart);
+        expect(queryStart).toBeGreaterThan(0);
+        expect(fetchStart).toBeGreaterThan(queryStart);
+        const queryBlock = page.slice(queryStart, fetchStart);
+        // S&OP ya filtra is_deleted; este bloque es el de Excel/CSV de las demás entidades.
+        expect(queryBlock).toMatch(/if \(selectedEntidad === 'oportunidades'\) \{\s*query = query\.eq\('is_deleted', false\);/);
+        expect(page.slice(fetchStart, fetchStart + 80)).toMatch(/fetchAllInChunks\(query, 1000/);
+    });
+});
